@@ -58,7 +58,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/antruc/geophis"
+Homepage = "https://antruc.dev/geophis"
 Documentation = "https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md"
 Repository = "https://github.com/antruc/geophis"
 Issues = "https://github.com/antruc/geophis/issues"
