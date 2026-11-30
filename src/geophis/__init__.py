@@ -19,7 +19,9 @@ Uso rápido:
     geo.guardar(hidro, "salida.shp")
 """
 
+import importlib
 import os
+from typing import Any, TYPE_CHECKING
 
 from .archivo import (
     cargar,
@@ -110,60 +112,6 @@ from .geometria import (
     ruta_red,
     isocronas,
 )
-from .raster import (
-    cargar_raster,
-    cargar_bandas,
-    guardar_raster,
-    recortar_raster,
-    mosaico,
-    rellenar_nodata,
-    mascara_relleno,
-    remuestrear,
-    reproyectar_raster,
-    indice_vegetacion,
-    interpolar_mde,
-    planos_de_curva,
-    cotas_por_cruce,
-    validar_mde,
-    extraer_valores,
-    rasterizar,
-    combinar_categorias,
-    poligonizar,
-    limpiar_moteado,
-    calcular_orientacion,
-    calcular_pendiente,
-    ruta_a_pie,
-    ruta_costo_minimo,
-    reclasificar_rangos,
-    sombreado,
-    resumen_raster,
-    estadisticas_zonales,
-    alinear_rasters,
-    curvas_de_nivel,
-    vista_previa,
-)
-from .hidrologia import (
-    quemar_cauces,
-    acondicionar_mde,
-    acumulacion_flujo,
-    rellenar_sumideros,
-    altura_sobre_cauce,
-    etiquetar_laderas,
-    red_drenaje,
-    orden_cauces,
-    delimitar_cuenca,
-    microcuencas,
-)
-from .satelite import buscar_sentinel2, imagen_sentinel2
-from .zonas import zonificar
-from .lamina import (
-    panel_rgb,
-    panel_continuo,
-    panel_clases,
-    lamina,
-    rotulo_escenas,
-    cita_sentinel2,
-)
 from .metrologia import (
     resolucion_regla,
     min_pixeles_umm,
@@ -171,21 +119,192 @@ from .metrologia import (
     tolerancia_rasterizacion_ha,
     margen_borde_celdas,
 )
-from .barridos import (
-    barrer_resolucion,
-    barrer_vecinos,
-    raster_distancia,
-    separaciones,
-    histograma_fase,
-    amplitud_rizo,
-    juzgar_clasificaciones,
-)
-from .parametros import (
-    derivar_parametros,
-    tabla_procedencia,
-    sin_medir,
-    comprobar_cifras_firmes,
-)
+
+# Carga diferida (PEP 562): los modulos de abajo traen rasterio, scipy,
+# scikit-image, contourpy y pillow, que suman ~1.8 s y ~280 MB. Se importan
+# la primera vez que se pide uno de sus nombres (`geo.cargar_raster`), no al
+# hacer `import geophis`: un script que solo toca vectores no los paga. La API
+# no cambia. Al agregar una funcion publica a uno de estos modulos, va en esta
+# tabla Y en el bloque `TYPE_CHECKING` de abajo (test_carga_diferida.py avisa
+# si no coinciden).
+_DIFERIDAS = {
+    "raster": (
+        "cargar_raster",
+        "cargar_bandas",
+        "guardar_raster",
+        "recortar_raster",
+        "mosaico",
+        "rellenar_nodata",
+        "mascara_relleno",
+        "remuestrear",
+        "reproyectar_raster",
+        "indice_vegetacion",
+        "interpolar_mde",
+        "planos_de_curva",
+        "cotas_por_cruce",
+        "validar_mde",
+        "extraer_valores",
+        "rasterizar",
+        "combinar_categorias",
+        "poligonizar",
+        "limpiar_moteado",
+        "calcular_orientacion",
+        "calcular_pendiente",
+        "ruta_a_pie",
+        "ruta_costo_minimo",
+        "reclasificar_rangos",
+        "sombreado",
+        "resumen_raster",
+        "estadisticas_zonales",
+        "alinear_rasters",
+        "curvas_de_nivel",
+        "vista_previa",
+    ),
+    "hidrologia": (
+        "quemar_cauces",
+        "acondicionar_mde",
+        "acumulacion_flujo",
+        "rellenar_sumideros",
+        "altura_sobre_cauce",
+        "etiquetar_laderas",
+        "red_drenaje",
+        "orden_cauces",
+        "delimitar_cuenca",
+        "microcuencas",
+    ),
+    "satelite": (
+        "buscar_sentinel2",
+        "imagen_sentinel2",
+    ),
+    "zonas": ("zonificar",),
+    "lamina": (
+        "panel_rgb",
+        "panel_continuo",
+        "panel_clases",
+        "lamina",
+        "rotulo_escenas",
+        "cita_sentinel2",
+    ),
+    "barridos": (
+        "barrer_resolucion",
+        "barrer_vecinos",
+        "raster_distancia",
+        "separaciones",
+        "histograma_fase",
+        "amplitud_rizo",
+        "juzgar_clasificaciones",
+    ),
+    "parametros": (
+        "derivar_parametros",
+        "tabla_procedencia",
+        "sin_medir",
+        "comprobar_cifras_firmes",
+    ),
+}
+_MODULO_DE = {n: m for m, nombres in _DIFERIDAS.items() for n in nombres}
+
+# nombre del import -> nombre en pip, cuando no coinciden
+_PAQUETE_PIP = {"skimage": "scikit-image", "PIL": "pillow"}
+
+
+def __getattr__(nombre: str) -> Any:
+    modulo = _MODULO_DE.get(nombre)
+    if modulo is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {nombre!r}")
+    try:
+        mod = importlib.import_module(f".{modulo}", __name__)
+    except ImportError as e:
+        falta = (e.name or "").split(".")[0]
+        if not falta or falta == __name__:
+            raise
+        pip = _PAQUETE_PIP.get(falta, falta)
+        raise ImportError(
+            f"geophis.{nombre} necesita '{falta}', que no se pudo cargar: {e}\n"
+            f"Reinstálalo con: pip install --force-reinstall {pip}"
+        ) from e
+    # Todos los nombres del modulo de una vez, no solo el pedido: importar
+    # `geophis.lamina` deja el MODULO en `geophis.lamina` y taparia la funcion
+    # `lamina`. Copiarlos aqui la vuelve a poner encima.
+    globals().update({n: getattr(mod, n) for n in _DIFERIDAS[modulo]})
+    return globals()[nombre]
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
+
+
+# Para mypy, Pylance y el autocompletado (el paquete trae py.typed): ven los
+# mismos nombres que antes, sin que se importen al ejecutar.
+if TYPE_CHECKING:
+    from .raster import (
+        cargar_raster,
+        cargar_bandas,
+        guardar_raster,
+        recortar_raster,
+        mosaico,
+        rellenar_nodata,
+        mascara_relleno,
+        remuestrear,
+        reproyectar_raster,
+        indice_vegetacion,
+        interpolar_mde,
+        planos_de_curva,
+        cotas_por_cruce,
+        validar_mde,
+        extraer_valores,
+        rasterizar,
+        combinar_categorias,
+        poligonizar,
+        limpiar_moteado,
+        calcular_orientacion,
+        calcular_pendiente,
+        ruta_a_pie,
+        ruta_costo_minimo,
+        reclasificar_rangos,
+        sombreado,
+        resumen_raster,
+        estadisticas_zonales,
+        alinear_rasters,
+        curvas_de_nivel,
+        vista_previa,
+    )
+    from .hidrologia import (
+        quemar_cauces,
+        acondicionar_mde,
+        acumulacion_flujo,
+        rellenar_sumideros,
+        altura_sobre_cauce,
+        etiquetar_laderas,
+        red_drenaje,
+        orden_cauces,
+        delimitar_cuenca,
+        microcuencas,
+    )
+    from .satelite import buscar_sentinel2, imagen_sentinel2
+    from .zonas import zonificar
+    from .lamina import (
+        panel_rgb,
+        panel_continuo,
+        panel_clases,
+        lamina,
+        rotulo_escenas,
+        cita_sentinel2,
+    )
+    from .barridos import (
+        barrer_resolucion,
+        barrer_vecinos,
+        raster_distancia,
+        separaciones,
+        histograma_fase,
+        amplitud_rizo,
+        juzgar_clasificaciones,
+    )
+    from .parametros import (
+        derivar_parametros,
+        tabla_procedencia,
+        sin_medir,
+        comprobar_cifras_firmes,
+    )
 
 __all__ = [
     # archivo
@@ -357,4 +476,4 @@ MOSTRAR = True
 # procesos que caben en la RAM libre (`barridos._bytes_tarea`).
 NUCLEOS = max(1, (getattr(os, "process_cpu_count", os.cpu_count)() or 1) - 1)
 
-__version__ = "1.7.1"
+__version__ = "1.7.2"

@@ -63,6 +63,12 @@ DIFERIDOS_OK = {
         "misma capa 0: `reproyectar` lee `geo.MOSTRAR` para callar su reporte, "
         "y la regla de capas no admite un import horizontal en la cabecera."
     ),
+    ("geometria", "raster"): (
+        "baja de capa (2 -> 1), pero diferido a proposito: `raster` trae "
+        "rasterio y scipy, y `geometria` se importa al hacer `import geophis`. "
+        "Solo lo usan `repartir_por_cercania` y sus ayudantes. Ver "
+        "test_carga_diferida.py."
+    ),
     ("cli", "geophis"): (
         "import perezoso a proposito: `geophis ayuda` no tiene por que cargar "
         "geopandas, que son segundos de arranque para imprimir un texto."

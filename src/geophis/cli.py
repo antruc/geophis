@@ -78,9 +78,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: tipo '{args.tipo}' no válido. Usa uno de: {', '.join(TIPOS)}.")
         return 2
 
-    from . import (
-        convertir,
-    )  # diferido sin efecto: main ya importa geophis/__init__, que carga todo
+    # la CLI solo convierte: lo ráster no se carga porque __init__ lo difiere
+    # (test_carga_diferida.py)
+    from . import convertir
 
     ok = fallo = 0
     for archivo in args.archivos:

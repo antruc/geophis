@@ -316,6 +316,16 @@ Cambiar de proyección no cuesta nada, pero cambiar de datum puede: de NAD27 a U
 | Reusar lo medido entre llamadas a `derivar_parametros` | 145 a 192 s | 0.7 s |
 | Barrido de vecinos con 3 procesos, sin volver a medir la separación (20 s) y con solo `n` tareas en vuelo (antes esperaba a las `n` grandes al converger) | 82 s | 15 s |
 | El mismo barrido en serie cuando la malla es chica: arrancar procesos costaba más que las filas | 15 s | 3.9 s |
+| `import geophis` sin cargar lo ráster (carga diferida, 1.7.2) | 4.3 a 4.8 s | 2.1 a 2.2 s |
+
+### Carga diferida de lo ráster (1.7.2)
+
+`import geophis` cargaba rasterio, scipy, scikit-image, contourpy, pillow y threadpoolctl aunque el script solo tocara vectores. Eso cuesta unos 2 s y, en una app empaquetada, ~280 MB que no se podían quitar: `geometria`, que sí se necesita para vectores, los importaba en la cabecera. Lo destapó geophis-conversor, una app de escritorio que solo convierte vectores y cuyo instalador no bajaba de ~510 MB.
+
+- **Qué se hizo.** `geometria` importa rasterio, scipy y `.raster` dentro de las funciones que los usan (`repartir_por_cercania`, `ruta_red`, `isocronas`). `__init__.py` importa al arrancar solo `archivo`, `tabla`, `proyeccion`, `geometria` y `metrologia`; el resto (`raster`, `hidrologia`, `satelite`, `zonas`, `lamina`, `barridos`, `parametros`) se carga la primera vez que se pide uno de sus nombres, con `__getattr__` de módulo (PEP 562). La API no cambia y las dependencias siguen siendo obligatorias.
+- **Qué cuesta.** La primera función ráster tarda 1.8 a 2.2 s más: es lo que antes se pagaba al importar. Cada función pública nueva de un módulo diferido se escribe dos veces: en `_DIFERIDAS` y en el bloque `TYPE_CHECKING`, que es el que ven el IDE y mypy. `test_carga_diferida.py` avisa si no coinciden.
+- **La trampa de `lamina`.** Es módulo y función a la vez. Importar `geophis.lamina` deja el módulo en `geo.lamina`, encima de la función. Por eso `__getattr__` copia todos los nombres del módulo que importa, no solo el pedido.
+- **Dependencia rota.** Si rasterio no carga (lo típico: conda y pip mezclados en Windows, con dos GDAL), el error ya no sale al importar sino en la primera función ráster. Para que no confunda, dice qué falta y cómo reinstalarlo, y encadena el error original.
 
 Los procesos del barrido corren con prioridad baja y dejan un núcleo libre, para que el equipo siga respondiendo. Se lanzan solo los que caben en el 80 % de la memoria libre (medido: el spline ocupa unos 2 KB por celda, la malla 860 B, el TIN 130 B, y cada proceso arranca con 300 MB; la guarda redondea hacia arriba, a 2 KB, 1 KB y 256 B). Un script no necesita la guarda `if __name__ == "__main__":` porque mientras arrancan los procesos se le esconde al script su ruta.
 
@@ -335,6 +345,7 @@ Con hilos en vez de procesos el spline iba más lento (0.77x): scipy recorre cad
 | Superficie de "pendiente media entre curvas" (equidistancia entre la suma de distancias a las dos curvas) | Sobreestima de 8 a 11 % en cinco predios, y la carta usa la misma definición, así que no es un juez independiente |
 | Cumplir la UMM en los rangos bajos de la cascada (filtro, vecino cercano, clase contigua, promedio previo) | Todas alejan el corte ≥ 60 % de la carta más que no filtrar |
 | El spline en paralelo con hilos | 0.77x: más lento |
+| Lo ráster como extra opcional (`pip install geophis[raster]`) para aligerar las apps que solo usan vectores | Rompe a quien ya instala `geophis` y espera todo, y el usuario no técnico no sabe qué extra pedir. La carga diferida da lo mismo sin cambiar la instalación |
 | Resolver la malla por teselas con factorización directa | Costuras de hasta 1.9 m |
 | Que `acondicionar_mde` repare solo los sumideros | Taparía endorreicas reales; la reparación se pide aparte, después de leer el aviso |
 | Una sola cuenca por desagüe para partir un predio | Deja el 63 % sin cubrir y solapa |

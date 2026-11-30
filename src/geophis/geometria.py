@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import geopandas as gpd
 import numpy as np
@@ -10,12 +10,6 @@ import numpy.typing as npt
 import pandas as pd
 import shapely
 from pyproj import Geod
-from rasterio import Affine
-from rasterio.transform import from_origin
-from scipy.ndimage import distance_transform_edt
-from scipy.sparse import csr_array
-from scipy.sparse.csgraph import connected_components, dijkstra
-from scipy.spatial import cKDTree
 from shapely.geometry import box, LineString, MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely import voronoi_polygons
@@ -31,8 +25,13 @@ from .proyeccion import (
     _exigir_crs,
     _exigir_proyectado,
 )
-from .raster import poligonizar, rasterizar
 from ._salida import _mostrar
+
+# rasterio y scipy se importan dentro de las funciones que los usan: así
+# `import geophis` no los carga si el script solo toca vectores (ver
+# test_carga_diferida.py y docs/DECISIONES.md).
+if TYPE_CHECKING:
+    from rasterio import Affine
 
 # Decimales con que se reportan superficies y longitudes. 2 basta para el uso
 # forestal/catastral (0.01 ha = 100 m²) y evita el falso detalle de 4.
@@ -310,9 +309,11 @@ def _capa_vacia(crs: Any) -> gpd.GeoDataFrame:
 
 
 def _trozos(
-    mascara: npt.NDArray[Any], transform: Affine, crs: Any, nombre: str
+    mascara: npt.NDArray[Any], transform: "Affine", crs: Any, nombre: str
 ) -> gpd.GeoDataFrame:
     """Poligoniza los píxeles ganados por una capa y los etiqueta con su nombre."""
+    from .raster import poligonizar
+
     if not mascara.any():
         return _capa_vacia(crs)
     ganados = poligonizar(mascara.astype("uint8"), transform, crs, mascara=mascara)
@@ -320,13 +321,17 @@ def _trozos(
 
 
 def _distancia_a(
-    nucleo: BaseGeometry, forma: tuple[int, int], transform: Affine, crs: Any
+    nucleo: BaseGeometry, forma: tuple[int, int], transform: "Affine", crs: Any
 ) -> npt.NDArray[Any]:
     """Distancia de cada celda al núcleo, en píxeles. Sin núcleo -> infinito.
 
     Sale en píxeles, no en metros: las dos distancias solo se comparan entre sí
     sobre la misma malla cuadrada, así que el factor de escala se cancela.
     """
+    from scipy.ndimage import distance_transform_edt
+
+    from .raster import rasterizar
+
     if nucleo.is_empty:
         # capa contenida por completo en la otra: sin núcleo, pierde todo
         return np.full(forma, np.inf)
@@ -409,6 +414,10 @@ def repartir_por_cercania(
             f"({ancho * alto:,} > 20,000,000); sube `resolucion` "
             f"(vas en {resolucion:g}) o revisa si el solape es tan grande a propósito"
         )
+    from rasterio.transform import from_origin
+
+    from .raster import rasterizar
+
     forma = (alto, ancho)
     transform = from_origin(minx, maxy, resolucion, resolucion)
 
@@ -2450,6 +2459,10 @@ class _Red:
         campo_sentido: str | None,
         nodar: bool,
     ) -> None:
+        from scipy.sparse import csr_array
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+
         _exigir_proyectado(caminos, "caminos")
         tipos = set(caminos.geom_type.dropna())
         if not tipos or not tipos <= {"LineString", "MultiLineString"}:
@@ -2543,6 +2556,8 @@ class _Red:
         self, puntos: gpd.GeoDataFrame
     ) -> tuple[npt.NDArray[np.int_], npt.NDArray[np.float64]]:
         """Vértice más cercano a cada punto, y a cuántos metros queda."""
+        from scipy.spatial import cKDTree
+
         puntos = _a_crs(puntos, self.crs, "puntos")
         xy_p = puntos.get_coordinates().to_numpy()
         distancia, cerca = cKDTree(self.xy).query(xy_p)
@@ -2606,6 +2621,8 @@ def ruta_red(
     `METROS` y `MINUTOS`. La línea empieza y acaba en los vértices enganchados,
     no en los puntos exactos.
     """
+    from scipy.sparse.csgraph import connected_components, dijkstra
+
     red = _Red(caminos, velocidades, campo, campo_sentido, nodar)
     _exigir_puntos(puntos, "puntos", 2)
     (o, d), enganche = red.enganchar(puntos)
@@ -2697,6 +2714,8 @@ def isocronas(
         raise ValueError(f"`cortes` deben ser minutos > 0 y crecientes; llegó {cortes}")
     if ancho is not None and ancho <= 0:
         raise ValueError(f"ancho {ancho} debe ser > 0 m, o None para líneas")
+    from scipy.sparse.csgraph import dijkstra
+
     red = _Red(caminos, velocidades, campo, campo_sentido, nodar)
     _exigir_puntos(origenes, "origenes", None)
     cerca, enganche = red.enganchar(origenes)
