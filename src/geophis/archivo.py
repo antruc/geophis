@@ -1,5 +1,6 @@
 """Entrada y salida de capas (leer/escribir archivos vectoriales)."""
 
+import csv
 import os
 import re
 import shutil
@@ -186,6 +187,14 @@ def cargar(
             raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {capas}")
     with _traducir_avisos(), _traducir_errores(ruta):
         gdf = gpd.read_file(ruta, layer=capa, bbox=bbox)
+    # Sin geometría (CSV sin columna WKT, .dbf suelto, tabla de un GPKG)
+    # geopandas devuelve un DataFrame pelado y `.crs` reventaría en inglés.
+    if not isinstance(gdf, gpd.GeoDataFrame):
+        raise ValueError(
+            f"'{ruta}' no tiene geometría, es una tabla. Con columnas de "
+            "coordenadas: cargar_puntos(ruta, x=, y=, epsg=). Para pegarla a una "
+            "capa por una clave: unir_campo"
+        )
     # De donde salio la capa, para que `derivar_parametros` pueda reportarlo sin
     # que nadie lo teclee. Es BEST EFFORT: `.attrs` de pandas no sobrevive a
     # todas las operaciones, asi que quien lo lee no puede depender de que este.
@@ -228,6 +237,34 @@ def _crs_corto(crs: Any) -> str:
     return f"EPSG:{epsg}" if epsg else f"{crs.name} (sin código EPSG)"
 
 
+def _leer_csv(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
+    """CSV como lo exporta Excel: separador `,`, `;` o tabulador; UTF-8 o cp1252.
+
+    El separador sale de la cabecera. Con `;` el decimal es la coma, que es lo
+    que escribe Excel en español (`500000,5`). La codificación se prueba en
+    orden: UTF-8 (con o sin el BOM de "CSV UTF-8") y si no cp1252, el "CSV" a
+    secas de Excel en Windows (`Peña`, `€`). `kw` pasa a `pd.read_csv`.
+    """
+    for cod in ("utf-8-sig", "cp1252"):
+        try:
+            with open(ruta, encoding=cod, newline="") as f:
+                cabecera = f.readline()
+            try:
+                sep = csv.Sniffer().sniff(cabecera, delimiters=",;\t").delimiter
+            except csv.Error:  # una sola columna
+                sep = ","
+            # ponytail: `;` con punto decimal (500000.5) queda como texto; si
+            # aparece, convertir columnas de texto numérico después de leer
+            decimal = "," if sep == ";" else "."
+            return pd.read_csv(ruta, sep=sep, decimal=decimal, encoding=cod, **kw)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(
+        f"'{ruta}' no es UTF-8 ni cp1252: ábrelo en Excel y guárdalo como "
+        "'CSV UTF-8 (delimitado por comas)'"
+    )
+
+
 def cargar_puntos(
     ruta: str | PathLike[str],
     x: str = "x",
@@ -262,8 +299,12 @@ def cargar_puntos(
             "no lo trae. Ej.: epsg=32613 para UTM 13N, epsg=4326 para lon/lat"
         )
     ext = os.path.splitext(str(ruta))[1].lower()
-    leer = pd.read_excel if ext in (".xlsx", ".xls") else pd.read_csv
-    df = leer(ruta)
+    if ext == ".xls":
+        raise ValueError(
+            f"'{ruta}' es .xls (Excel 97-2003), que no se lee: ábrelo en Excel "
+            "y guárdalo como .xlsx"
+        )
+    df = pd.read_excel(ruta) if ext == ".xlsx" else _leer_csv(ruta)
     for col in (x, y):
         if col not in df.columns:
             raise ValueError(

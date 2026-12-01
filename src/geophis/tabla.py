@@ -20,7 +20,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .archivo import _anchos_dbf, _avisar_medida_obsoleta
+from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_csv
 from ._rutas import _exigir_archivo, _traducir_errores
 from .proyeccion import _a_crs, _exigir_crs, _exigir_proyectado
 from ._salida import _callado, _mostrar
@@ -219,8 +219,8 @@ def unir_campo(
     """Unir campo: pega las columnas de una tabla a la capa por una clave común.
 
     El join NO espacial, que es el caso de la planilla de campo contra el
-    shapefile de rodales. `tabla` puede ser un DataFrame o la ruta de un .csv,
-    .xlsx o .xls.
+    shapefile de rodales. `tabla` puede ser un DataFrame o la ruta de un .csv
+    (con `,` o `;`, UTF-8 o cp1252, como lo deje Excel) o .xlsx.
 
     `clave`: el nombre de la columna si se llama igual en las dos, o
     `(columna_capa, columna_tabla)` si no. La salida lleva una sola clave, la de
@@ -253,13 +253,14 @@ def unir_campo(
     if isinstance(tabla, (str, PathLike)):
         _exigir_archivo(tabla)
         ext = os.path.splitext(str(tabla))[1].lower()
-        if ext in (".xlsx", ".xls"):
+        if ext == ".xlsx":
             tabla = pd.read_excel(tabla)
         elif ext == ".csv":
-            tabla = pd.read_csv(tabla)
+            tabla = _leer_csv(tabla)
         else:
             raise ValueError(
-                f"extensión '{ext}' no soportada para una tabla; usa .csv, .xlsx o .xls"
+                f"extensión '{ext}' no soportada para una tabla; usa .csv o .xlsx "
+                "(un .xls se pasa a .xlsx con 'Guardar como' en Excel)"
             )
 
     izq, der = (clave, clave) if isinstance(clave, str) else clave

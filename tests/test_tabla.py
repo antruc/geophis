@@ -123,6 +123,13 @@ def test_unir_tabla_pega_las_columnas_por_la_clave(capa):
     assert unida.crs == capa.crs
 
 
+def test_unir_campo_lee_csv_con_punto_y_coma(tmp_path, capa):
+    ruta = tmp_path / "t.csv"
+    ruta.write_bytes("ID;PROPIETARIO\r\n1;Peña\r\n2;y\r\n3;z\r\n".encode("cp1252"))
+    unida = geo.unir_campo(capa, ruta, "ID")
+    assert list(unida["PROPIETARIO"]) == ["Peña", "y", "z"]
+
+
 @pytest.mark.parametrize("como", ["left", "outer"])
 def test_unir_tabla_con_dos_nombres_deja_una_sola_clave(capa, como):
     """'RODAL' y 'rodal' juntas chocan al guardar .shp (corte a 10 caracteres).

@@ -76,6 +76,14 @@ def test_cargar_ruta_inexistente_falla():
         geo.cargar("no_existe.shp")
 
 
+def test_cargar_csv_sin_geometria_remite_a_cargar_puntos(tmp_path):
+    # geopandas devuelve un DataFrame sin `.crs`: antes reventaba con AttributeError
+    ruta = tmp_path / "pts.csv"
+    ruta.write_text("este,norte\n500000,2300000\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="cargar_puntos"):
+        geo.cargar(ruta, crs=32613)
+
+
 @pytest.mark.filterwarnings("ignore:'crs' was not provided")
 def test_cargar_dxf_exige_crs_y_lo_asigna(tmp_path, gdf, capsys):
     import pyogrio

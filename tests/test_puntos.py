@@ -52,6 +52,22 @@ def test_cargar_puntos_excel(tmp_path):
     assert len(gdf) == 4
 
 
+def test_cargar_puntos_csv_de_excel_en_espanol(tmp_path):
+    # Excel en español: `;`, coma decimal y cp1252 (el "CSV" a secas)
+    ruta = tmp_path / "pts.csv"
+    ruta.write_bytes("nombre;este;norte\r\nPeña;500000,5;2300000\r\n".encode("cp1252"))
+    gdf = geo.cargar_puntos(ruta, x="este", y="norte", epsg=UTM)
+    assert gdf.iloc[0]["nombre"] == "Peña"
+    assert gdf.geometry.iloc[0].x == 500000.5
+
+
+def test_cargar_puntos_xls_falla_en_espanol(tmp_path):
+    ruta = tmp_path / "pts.xls"
+    ruta.write_bytes(b"x")
+    with pytest.raises(ValueError, match="xlsx"):
+        geo.cargar_puntos(ruta, epsg=UTM)
+
+
 def test_puntos_a_linea():
     pts = gpd.GeoDataFrame(
         pd.DataFrame(_ESQUINAS),
