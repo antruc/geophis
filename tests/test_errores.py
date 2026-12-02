@@ -149,5 +149,7 @@ def test_crs_inexistente_al_asignar(tmp_path, pol):
 
 def test_linea_a_poligono_con_puntos():
     puntos = gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 1)], crs=UTM)
-    with pytest.raises(ValueError, match=r"debe ser de líneas.*\['Point'\].*puntos_a_linea"):
+    with pytest.raises(
+        ValueError, match=r"debe ser de líneas.*\['Point'\].*puntos_a_linea"
+    ):
         geo.linea_a_poligono(puntos)

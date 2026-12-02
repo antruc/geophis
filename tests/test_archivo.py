@@ -263,22 +263,31 @@ def test_leer_cabecera_vectoriales(tmp_path):
     import geopandas as gpd
     from shapely.geometry import LineString, Point, box
 
-    pol = gpd.GeoDataFrame({"CLAVE": ["A", "B"]}, geometry=[box(0, 0, 1, 1)] * 2, crs=32613)
+    pol = gpd.GeoDataFrame(
+        {"CLAVE": ["A", "B"]}, geometry=[box(0, 0, 1, 1)] * 2, crs=32613
+    )
     pozos = gpd.GeoDataFrame({"N": [1]}, geometry=[Point(0, 0)], crs=32613)
     gpkg = tmp_path / "predio.gpkg"
     pol.to_file(gpkg, layer="linderos")
     pozos.to_file(gpkg, layer="pozos")
     c = geo.leer_cabecera(gpkg)
     assert c == {
-        "capas": ["linderos", "pozos"], "capa": "linderos", "campos": ["CLAVE"],
-        "tipos": ["Polygon"], "crs": "EPSG:32613", "epsg": 32613, "n": 2,
+        "capas": ["linderos", "pozos"],
+        "capa": "linderos",
+        "campos": ["CLAVE"],
+        "tipos": ["Polygon"],
+        "crs": "EPSG:32613",
+        "epsg": 32613,
+        "n": 2,
     }
     assert geo.leer_cabecera(gpkg, capa="pozos")["tipos"] == ["Point"]
     with pytest.raises(ValueError, match="no tiene la capa 'x'"):
         geo.leer_cabecera(gpkg, capa="x")
 
     # KML no declara el tipo: sale de leer solo las geometrías
-    linea = gpd.GeoDataFrame({"Name": ["r"]}, geometry=[LineString([(0, 0), (1, 1)])], crs=4326)
+    linea = gpd.GeoDataFrame(
+        {"Name": ["r"]}, geometry=[LineString([(0, 0), (1, 1)])], crs=4326
+    )
     kml = geo.guardar(linea, tmp_path / "r.kml")
     c = geo.leer_cabecera(kml)
     assert c["tipos"] == ["LineString"] and c["n"] == 1 and c["epsg"] == 4326
@@ -302,7 +311,8 @@ def test_leer_cabecera_tablas(tmp_path):
     assert c["tipos"] == ["Point"] and c["n"] is None
 
     xlsx = geo.exportar_tabla(
-        __import__("pandas").DataFrame({"a": [1.0], "b": [20.5], "c": [-104.5]}), tmp_path / "p.xlsx"
+        __import__("pandas").DataFrame({"a": [1.0], "b": [20.5], "c": [-104.5]}),
+        tmp_path / "p.xlsx",
     )
     c = geo.leer_cabecera(xlsx)
     assert c["xy"] == ("a", "b") and c["columnas_lat"] == {"a", "b"}
@@ -322,7 +332,10 @@ def _dos_predios(**attrs):
 
     return gpd.GeoDataFrame(
         attrs,
-        geometry=[box(645000, 2270000, 645100, 2270100), box(645200, 2270000, 645300, 2270100)],
+        geometry=[
+            box(645000, 2270000, 645100, 2270100),
+            box(645200, 2270000, 645300, 2270100),
+        ],
         crs=32613,
     )
 
@@ -352,14 +365,20 @@ def test_kmz_un_solo_doc_kml_con_name(tmp_path):
 
 
 def test_shp_nombres_arcgis_y_texto_largo(tmp_path, capsys):
-    capa = _dos_predios(**{"SUP (ha)": [1.0, 2.0], "1clave": [1, 2], "NOTA": ["ñ" * 200, None]})
+    capa = _dos_predios(
+        **{"SUP (ha)": [1.0, 2.0], "1clave": [1, 2], "NOTA": ["ñ" * 200, None]}
+    )
     assert set(geo.comprobar_nombres_shp(capa)) == {"SUP (ha)", "1clave"}
     geo.guardar(capa, tmp_path / "p.shp")
     salida = capsys.readouterr().out
     assert "'SUP (ha)' -> 'SUP_ha'" in salida and "'1clave' -> 'C_1clave'" in salida
     assert "'NOTA' (1 fila(s), hasta 400)" in salida  # bytes, no caracteres
     assert "truncated" not in salida
-    assert list(geo.cargar(tmp_path / "p.shp").columns)[:3] == ["SUP_ha", "C_1clave", "NOTA"]
+    assert list(geo.cargar(tmp_path / "p.shp").columns)[:3] == [
+        "SUP_ha",
+        "C_1clave",
+        "NOTA",
+    ]
     # con anchos= los nombres de `anchos` son los de antes
     geo.guardar(capa, tmp_path / "q.shp", anchos={"SUP (ha)": (8, 2)})
     assert "SUP_ha" in geo.cargar(tmp_path / "q.shp").columns

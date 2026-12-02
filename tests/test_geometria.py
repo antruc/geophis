@@ -1231,7 +1231,9 @@ def test_poligono_a_linea_conserva_huecos_y_atributos():
     assert lineas.geom_type.iloc[0] == "MultiLineString"
     assert lineas.length.iloc[0] == pytest.approx(48)
     assert lineas.crs == capa.crs and lineas["CLAVE"].iloc[0] == "A"
-    de_vuelta = geo.linea_a_poligono(geo.poligono_a_linea(capa.assign(geometry=[con_hueco.exterior.convex_hull])))
+    de_vuelta = geo.linea_a_poligono(
+        geo.poligono_a_linea(capa.assign(geometry=[con_hueco.exterior.convex_hull]))
+    )
     assert de_vuelta.area.iloc[0] == pytest.approx(100)
     with pytest.raises(ValueError, match="debe ser de polígonos"):
         geo.poligono_a_linea(gpd.GeoDataFrame(geometry=[Point(0, 0)], crs=32613))

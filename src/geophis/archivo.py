@@ -437,9 +437,7 @@ def _avisar_medida_obsoleta(gdf: gpd.GeoDataFrame, quien: str) -> None:
     medidas = (
         []
         if tipos <= {"Point", "MultiPoint"}
-        else [
-            (_longitud_m, _COLS_LONGITUD, _UNIDADES_LONGITUD, "la longitud")
-        ]
+        else [(_longitud_m, _COLS_LONGITUD, _UNIDADES_LONGITUD, "la longitud")]
     )
     if poligonal:
         medidas.insert(0, (_area_m2, _COLS_AREA, _UNIDADES_AREA, "el área"))

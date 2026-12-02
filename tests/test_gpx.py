@@ -130,7 +130,12 @@ def _poligono_utm(lado=100.0, **attrs):
     import geopandas as gpd
     from shapely.geometry import box
 
-    return gpd.GeoDataFrame(attrs, geometry=[box(645000, 2270000, 645000 + lado, 2270000 + lado)] * len(next(iter(attrs.values()))), crs=32613)
+    return gpd.GeoDataFrame(
+        attrs,
+        geometry=[box(645000, 2270000, 645000 + lado, 2270000 + lado)]
+        * len(next(iter(attrs.values()))),
+        crs=32613,
+    )
 
 
 def test_gpx_6_decimales_por_defecto_y_atributos(tmp_path):
@@ -190,7 +195,8 @@ def test_gpx_campos_con_nombre_no_xml_quedan_validos(tmp_path, capsys):
 
     capa = gpd.GeoDataFrame(
         {"SUP (ha)": [1.0], "1clave": ["x"], "Año/mes": ["a"]},
-        geometry=[Point(-104.5, 20.5)], crs=4326,
+        geometry=[Point(-104.5, 20.5)],
+        crs=4326,
     )
     ruta = geo.guardar(capa, tmp_path / "p.gpx")
     ET.parse(ruta)  # antes: "not well-formed"
@@ -207,9 +213,15 @@ def test_gpx_siempre_lleva_name(tmp_path):
         return [e.text for e in raiz.iter("{http://www.topografix.com/GPX/1/1}name")]
 
     # Id constante no distingue: sale del nombre del archivo
-    assert nombres(geo.guardar(_poligono_utm(Id=[0, 0]), tmp_path / "pred.gpx")) == ["pred 1", "pred 2"]
+    assert nombres(geo.guardar(_poligono_utm(Id=[0, 0]), tmp_path / "pred.gpx")) == [
+        "pred 1",
+        "pred 2",
+    ]
     # CLAVE única sí
-    assert nombres(geo.guardar(_poligono_utm(CLAVE=["A", "B"]), tmp_path / "c.gpx")) == ["A", "B"]
+    assert nombres(geo.guardar(_poligono_utm(CLAVE=["A", "B"]), tmp_path / "c.gpx")) == [
+        "A",
+        "B",
+    ]
 
 
 def test_gpx_avisa_limite_de_puntos_garmin(tmp_path, capsys):
