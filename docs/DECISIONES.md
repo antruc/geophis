@@ -287,6 +287,17 @@ Cambiar de proyección no cuesta nada, pero cambiar de datum puede: de NAD27 a U
 - **Los nombres de columna del shapefile** se cortan a 10 caracteres y pueden chocar. Se avisa antes de la corrida, no se renombra: las dos veces que pasó, el arreglo bueno fue elegir un nombre corto con sentido (`SUP`).
 - **El ancho de los campos del .dbf** se fija reescribiendo la cabecera, porque la librería de escritura no lo expone y la alternativa no instala en Python 3.14 en Windows. El texto cuenta bytes: una letra acentuada ocupa 2.
 
+### Formatos de salida: que el archivo abra en cualquier programa
+
+Se revisó cada formato que escribe `guardar` contra el estándar y contra lo que reportan Garmin, Esri y los visores web. Lo que salió mal en la prueba se corrigió en `guardar`; lo demás quedó como está.
+
+- **GeoJSON siempre en EPSG:4326 (cambia el comportamiento).** El RFC 7946 (2016) quitó el miembro `crs`: un GeoJSON es lon/lat WGS84 o no es GeoJSON. Antes, una capa en UTM salía con coordenadas UTM y el `crs` viejo, y los visores web la pintaban en otro sitio o no la pintaban. Ahora reproyecta como GPX y KML. Para intercambiar en UTM, `.gpkg`.
+- **KMZ con un solo `doc.kml`.** GDAL dejaba en `doc.kml` solo un enlace a `layers/<capa>.kml`. Google Earth lo sigue; los visores web y ArcGIS no, y mostraban el KMZ vacío.
+- **`<name>` en cada elemento de GPX y KML.** Sin él, la lista del GPS o de Google Earth sale en blanco, y hay apps que no importan un track sin nombre. Sale de NOMBRE, CLAVE o ID si son únicos (el `Id = 0` de ESRI no distingue nada) o del nombre del archivo.
+- **Nombres de campo que el formato no admite, renombrados con aviso.** Es la excepción a "no se renombra" de arriba, y por la gravedad: `<ogr:SUP (ha)>` no es XML, y ese GPX no abría en NINGÚN programa; ArcGIS rechaza espacios y paréntesis en un .shp. Se pasa a ASCII porque qué acepta cada GPS fuera de él no está documentado.
+- **Coordenadas a 6 decimales en GPX, KML y GeoJSON** (~10 cm). GDAL escribía 15: nanómetros que nadie midió, el archivo un 50 % más pesado. En el GPX de Cuyutlán los 94 vértices quedaron idénticos a los de Global Mapper.
+- **Avisos, sin quitar nada:** columnas constantes o nulas en todas las filas (los ceros de ESRI parecen medidas), texto de más de 254 bytes en .shp, y tracks de más de 10 000 puntos, rutas de más de 200 o más de 500 waypoints (límites de importación de Garmin).
+
 ## 8. Rutas
 
 - **A pie, el costo es por paso y con dirección.** Con una pendiente por píxel, caminar a media ladera se cobra como subir de frente (unas 4 veces de más en una ladera de 45 %). Con la pendiente de cada paso, en un predio real la ruta tardó entre 9 y 22 % menos y se separó hasta 1.3 km. Velocidad de Tobler; fuera de camino, 3/5. Ocupa unos 550 bytes por píxel.

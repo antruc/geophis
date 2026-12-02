@@ -20,9 +20,9 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_csv
+from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_csv, _leer_xlsx
 from ._rutas import _exigir_archivo, _traducir_errores
-from .proyeccion import _a_crs, _exigir_crs, _exigir_proyectado
+from .proyeccion import _a_crs, _exigir_crs, _exigir_destino, _exigir_proyectado
 from ._salida import _callado, _mostrar
 
 
@@ -254,7 +254,7 @@ def unir_campo(
         _exigir_archivo(tabla)
         ext = os.path.splitext(str(tabla))[1].lower()
         if ext == ".xlsx":
-            tabla = pd.read_excel(tabla)
+            tabla = _leer_xlsx(tabla)
         elif ext == ".csv":
             tabla = _leer_csv(tabla)
         else:
@@ -823,6 +823,7 @@ def crear_capa(
             "crear_capa necesita crs (p. ej. 32613). Una capa sin CRS no se "
             "puede recortar, medir ni reproyectar contra otra"
         )
+    _exigir_destino(crs, "crs")
     geometrias = list(geometrias)
     tabla = pd.DataFrame(atributos if atributos is not None else {})
     if len(tabla.columns) and len(tabla) != len(geometrias):

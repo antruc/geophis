@@ -5,7 +5,9 @@ import os
 import re
 import shutil
 import tempfile
+import unicodedata
 import warnings
+import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from os import PathLike
@@ -14,25 +16,40 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
+from pyproj import CRS
 from shapely.geometry import LineString, MultiLineString
 from shapely.geometry.base import BaseGeometry
 
 from .metrologia import _paso_escalera
-from .proyeccion import _UNIDADES_AREA, _UNIDADES_LONGITUD, _exigir_crs
+from .proyeccion import (
+    _UNIDADES_AREA,
+    _UNIDADES_LONGITUD,
+    _area_m2,
+    _exigir_crs,
+    _exigir_destino,
+    _longitud_m,
+)
 from ._rutas import _exigir_archivo, _exigir_salida, _traducir_errores
 from ._salida import _callado, _mostrar
 
 # Formatos que exigen WGS84 lon/lat (EPSG:4326) y driver propio de GDAL.
-# GPX y KML/KMZ solo hablan geográficas; hay que reproyectar al exportar.
-_DRIVERS_GEO = {".gpx": "GPX", ".kml": "LIBKML", ".kmz": "LIBKML"}
+# GPX y KML/KMZ solo hablan geográficas; GeoJSON también desde el RFC 7946
+# (2016): quitó el miembro `crs`, y un GeoJSON en UTM se pinta en otro sitio
+# (o en ninguno) en los visores web. Hay que reproyectar al exportar.
+_DRIVERS_GEO = {
+    ".gpx": "GPX",
+    ".kml": "LIBKML",
+    ".kmz": "LIBKML",
+    ".geojson": "GeoJSON",
+    ".json": "GeoJSON",
+}
 
 # Lo que `guardar` sabe escribir. Otra extensión no falla en GDAL: crea una
 # CARPETA con ese nombre y un .shp dentro, así que se corta antes.
 _EXT_VECTOR = {
     ".shp",
     ".gpkg",
-    ".geojson",
-    ".json",
     ".fgb",
     ".gml",
     ".dxf",
@@ -55,6 +72,11 @@ _COLS_AREA = {
     "SUPERFICIE",
     "AREA",
     "AREA_HA",
+    # ESRI (Shape_Area en unidades del CRS) y los de uso común en capas de fuera
+    "SHAPE_AREA",
+    "SUP_HA",
+    "HECTAREAS",
+    "HAS",
 }
 # Las que escribe `calcular_longitud` mas las abreviadas por el SHP a 10
 # caracteres, que es como llegan de vuelta al cargar la capa guardada.
@@ -66,6 +88,9 @@ _COLS_LONGITUD = {
     "LARGO",
     "LARGO_M",
     "PERIMETRO",
+    "SHAPE_LENG",
+    "SHAPE_LENGTH",
+    "LONG_M",
 }
 # calcular_superficie redondea a 2 decimales, así que la columna guardada puede
 # diferir hasta 0.005 de la geometría viva sin estar obsoleta. Sin esta holgura
@@ -81,6 +106,8 @@ _AVISOS_ES = {
     "Column names longer than 10 characters": "el formato SHP recorta los nombres de columna a 10 caracteres",
     "created as String field": "un campo de fecha/hora se guardó como texto (limitación del formato)",
     "Normalized/laundered field name": "el formato renombró un campo para ajustarlo a su esquema",
+    # "" = se calla: `guardar` ya avisó antes de escribir, con campo y cifra
+    "has been truncated to 254 characters": "",
     "More than one layer found": "el archivo tiene varias capas; se leyó la predeterminada (usa capa= para elegir otra)",
 }
 
@@ -116,6 +143,8 @@ def _traducir_avisos() -> Iterator[None]:
         for a in capturados:
             texto = str(a.message)
             es = next((v for k, v in _AVISOS_ES.items() if k in texto), None)
+            if es == "":
+                continue
             if es:
                 # GDAL pone el dato detrás de los dos puntos; los avisos que no
                 # llevan ninguno (el de los 10 caracteres) no pierden nada.
@@ -180,6 +209,8 @@ def cargar(
     GeoDataFrame
     """
     _exigir_archivo(ruta, carpeta_ok=True)
+    if crs is not None:
+        _exigir_destino(crs, "crs")
     if capa is not None:
         with _traducir_errores(ruta):
             capas = [str(n) for n in gpd.list_layers(ruta)["name"]]
@@ -265,6 +296,32 @@ def _leer_csv(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
     )
 
 
+def _leer_xlsx(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
+    """Excel con el error en español si no se puede abrir. `kw` pasa a `pd.read_excel`.
+
+    Un .xlsx dañado o que no es Excel (un CSV renombrado) da en pandas
+    "Excel file format cannot be determined" o BadZipFile, en inglés.
+    """
+    try:
+        return pd.read_excel(ruta, **kw)
+    except (ValueError, zipfile.BadZipFile) as e:
+        raise ValueError(
+            f"'{ruta}' no es un Excel que se pueda leer (dañado o de otro "
+            "formato): ábrelo en Excel y guárdalo de nuevo como .xlsx"
+        ) from e
+
+
+def _leer_tabla(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
+    """CSV o .xlsx con el lector de `cargar_puntos`. `kw` pasa al lector de pandas."""
+    ext = os.path.splitext(str(ruta))[1].lower()
+    if ext == ".xls":
+        raise ValueError(
+            f"'{ruta}' es .xls (Excel 97-2003), que no se lee: ábrelo en Excel "
+            "y guárdalo como .xlsx"
+        )
+    return _leer_xlsx(ruta, **kw) if ext == ".xlsx" else _leer_csv(ruta, **kw)
+
+
 def cargar_puntos(
     ruta: str | PathLike[str],
     x: str = "x",
@@ -298,13 +355,13 @@ def cargar_puntos(
             "cargar_puntos: falta `epsg`, el CRS de las coordenadas: un CSV o Excel "
             "no lo trae. Ej.: epsg=32613 para UTM 13N, epsg=4326 para lon/lat"
         )
-    ext = os.path.splitext(str(ruta))[1].lower()
-    if ext == ".xls":
+    _exigir_destino(epsg, "epsg")
+    if x == y:
         raise ValueError(
-            f"'{ruta}' es .xls (Excel 97-2003), que no se lee: ábrelo en Excel "
-            "y guárdalo como .xlsx"
+            f"cargar_puntos: x e y son la misma columna ('{x}'): deben ser "
+            "columnas distintas, o los puntos caen en la diagonal"
         )
-    df = pd.read_excel(ruta) if ext == ".xlsx" else _leer_csv(ruta)
+    df = _leer_tabla(ruta)
     for col in (x, y):
         if col not in df.columns:
             raise ValueError(
@@ -355,8 +412,10 @@ def _avisar_medida_obsoleta(gdf: gpd.GeoDataFrame, quien: str) -> None:
 
     Compara contra la medida viva en cada unidad en que se pudo guardar
     (`_UNIDADES_AREA` / `_UNIDADES_LONGITUD`), porque no sabemos en cuál se
-    guardó, y solo avisa si no cuadra con ninguna. Pide CRS proyectado: en geográficas
-    ni el área significa m² ni la longitud metros.
+    guardó, y solo avisa si no cuadra con ninguna. En geográficas mide sobre el
+    elipsoide: una capa de ESRI en 4326 trae `Shape_Area = 0` igual, y el
+    `SUPERFICIE` calculado en UTM queda dentro de la tolerancia (0.08 % en
+    Cuyutlán, 20.5° N).
 
     Cubre las dos medidas, y la de LONGITUD no es simetría de API: en la rama
     hidrológica es la medida que SE CITA: la densidad de drenaje es km de cauce entre km² de
@@ -366,10 +425,8 @@ def _avisar_medida_obsoleta(gdf: gpd.GeoDataFrame, quien: str) -> None:
     es la longitud, en polígonos el perímetro. Por eso la de longitud no filtra
     por tipo y la de área sí.
     """
-    if gdf.crs is None or gdf.crs.is_geographic:
+    if gdf.crs is None:
         return
-    # a metros: con un CRS en pies la medida viva sale en ft y nunca cuadraría
-    k = gdf.crs.axis_info[0].unit_conversion_factor
     tipos = set(gdf.geom_type.dropna())
     poligonal = bool(tipos & {"Polygon", "MultiPolygon"})
     # Una capa de PUNTOS no tiene largo: ahi `LONGITUD` es la coordenada
@@ -381,21 +438,24 @@ def _avisar_medida_obsoleta(gdf: gpd.GeoDataFrame, quien: str) -> None:
         []
         if tipos <= {"Point", "MultiPoint"}
         else [
-            (gdf.geometry.length * k, _COLS_LONGITUD, _UNIDADES_LONGITUD, "la longitud")
+            (_longitud_m, _COLS_LONGITUD, _UNIDADES_LONGITUD, "la longitud")
         ]
     )
     if poligonal:
-        medidas.insert(
-            0, (gdf.geometry.area * k**2, _COLS_AREA, _UNIDADES_AREA, "el área")
-        )
+        medidas.insert(0, (_area_m2, _COLS_AREA, _UNIDADES_AREA, "el área"))
 
-    for viva, columnas, unidades, que in medidas:
+    for medir, columnas, unidades, que in medidas:
+        viva = None
         for col in gdf.columns:
             if str(col).upper() not in columnas:
                 continue
             guardada = pd.to_numeric(gdf[col], errors="coerce")
             if guardada.isna().all():
                 continue
+            # en m² / m; solo si hay columna que comparar: la geodésica recorre
+            # fila a fila y una capa estatal sin columna de área no la paga
+            if viva is None:
+                viva = medir(gdf)
             # solo las filas con dato: NaN compara False y haría fallar .all()
             ok = guardada.notna()
             cuadra = any(
@@ -444,7 +504,9 @@ def comprobar_nombres_shp(gdf: gpd.GeoDataFrame) -> dict[str, str]:
 
     Detecta las dos causas por separado, porque se arreglan distinto: la
     primera pide acortar, la segunda pide DESAMBIGUAR. La comparación es
-    insensible a mayúsculas: `SUPERFICIE` y `superficie_ha` colisionan.
+    insensible a mayúsculas: `SUPERFICIE` y `superficie_ha` colisionan. La
+    tercera son caracteres que ArcGIS no admite (`SUP (ha)`, `1clave`):
+    `guardar` los pasa a letras, dígitos y `_`, y aquí se ve antes cómo.
 
     Solo mira nombres. Que el .shp además no guarde fechas ni columnas de más de
     254 caracteres es otro asunto y no se cuela aquí.
@@ -463,6 +525,11 @@ def comprobar_nombres_shp(gdf: gpd.GeoDataFrame) -> dict[str, str]:
         elif len(cols[0]) > _LARGO_CAMPO_SHP:
             problemas[cols[0]] = (
                 f"{len(cols[0])} caracteres: se corta a '{cols[0][:_LARGO_CAMPO_SHP]}'"
+            )
+    for col in columnas:
+        if col not in problemas and _nombre_campo(col, "SHP") != col:
+            problemas[col] = (
+                f"ArcGIS no admite el nombre: se guarda como '{_nombre_campo(col, 'SHP')}'"
             )
 
     if _mostrar() and problemas:
@@ -626,12 +693,13 @@ def guardar(
     ruta: str | PathLike[str],
     gpx_como: str | None = None,
     anchos: dict[str, Any] | None = None,
+    decimales: int | None = None,
 ) -> str | PathLike[str]:
     """Guarda un GeoDataFrame en disco.
 
-    El formato se deduce de la extensión de `ruta`. Para .gpx/.kml/.kmz
+    El formato se deduce de la extensión de `ruta`. Para .gpx/.kml/.kmz/.geojson
     reproyecta automáticamente a EPSG:4326 (esos formatos solo aceptan
-    lon/lat) y usa el driver adecuado. Así, convertir es cargar + guardar:
+    lon/lat; GeoJSON desde el RFC 7946) y usa el driver adecuado. Así, convertir es cargar + guardar:
 
         geo.guardar(geo.cargar("predio.shp"), "predio.kmz")          # SHP -> KMZ
         geo.guardar(geo.cargar("ruta.shp"), "ruta.gpx")              # SHP -> GPX
@@ -655,6 +723,14 @@ def guardar(
 
             geo.guardar(capa, "PENDIENTES.shp", anchos={"PENDIENTES": 10, "SUP": (12, 4)})
 
+    decimales : int, solo .gpx/.kml/.kmz/.geojson
+        Decimales de grado de las coordenadas. Sin él, 6 (unos 10 cm): GDAL
+        escribiría 15, nanómetros que nadie midió, un archivo 50 % más pesado
+        y GPS que los recortan. Más de 9 avisa. Con otro formato falla: no se
+        redondea en silencio una capa proyectada. Se redondea DESPUÉS de pasar
+        a 4326 y solo la coordenada (no `set_precision`, que ajusta a rejilla
+        y puede colapsar un polígono chico); los vértices no cambian.
+
     Antes de escribir, avisa si una columna de área (SUP, superficie_ha...) ya
     no cuadra con la geometría: pista de que se calculó antes de recortar o
     reproyectar y quedó obsoleta.
@@ -664,14 +740,23 @@ def guardar(
             f"guardar(capa, ruta): el primero es la capa y llegó {type(gdf).__name__}"
         )
     ext = _exigir_salida(ruta, _EXT_VECTOR | set(_DRIVERS_GEO), "capa")
+    if decimales is not None and ext not in _DRIVERS_GEO:
+        raise ValueError(
+            f"guardar: decimales= solo aplica a {sorted(_DRIVERS_GEO)} (lon/lat); "
+            f"'{ext}' guarda la coordenada completa"
+        )
     if len(gdf) == 0:
         print(f"Aviso guardar: capa vacía en '{ruta}'")
     _avisar_medida_obsoleta(gdf, "guardar")
+    _avisar_constantes(gdf)
     carpeta = os.path.dirname(os.path.abspath(ruta))
     os.makedirs(carpeta, exist_ok=True)
 
+    if ext == ".shp":
+        _avisar_texto_largo(gdf)
     if anchos:
         posiciones = _validar_anchos(gdf, anchos, ext)
+        gdf = _sanear_campos(gdf, "SHP")  # después: `anchos` usa los nombres de antes
         # se escribe aparte y se mueve al final: si un valor no cabe, la ruta
         # no queda con un .shp a medias ni con los anchos por defecto
         with tempfile.TemporaryDirectory() as tmp:
@@ -686,7 +771,7 @@ def guardar(
         return ruta
 
     if ext in _DRIVERS_GEO:
-        gdf = _a_geografico(gdf, ext)
+        gdf = _redondear_grados(_a_geografico(gdf, ext), decimales)
         opciones = {}
         if ext == ".gpx":
             # Opción del ARCHIVO, no variable de entorno: sin ella GDAL rechaza
@@ -705,17 +790,45 @@ def guardar(
                 )
             if gpx_como in (None, "track"):
                 gdf = _lineas_a_track(gdf)
-        with _traducir_avisos(), _traducir_errores(ruta):
-            gdf.to_file(ruta, driver=_DRIVERS_GEO[ext], **opciones)
+            gdf = _sanear_campos(gdf, "GPX")
+            gdf = _con_nombre(gdf, ruta)
+            _avisar_limites_gps(gdf, gpx_como)
+        elif ext in (".kml", ".kmz"):
+            gdf = _con_nombre(gdf, ruta)  # LIBKML pasa `name` a <name>
+        else:
+            # RFC 7946: sin miembro `crs` (siempre 4326) y anillos antihorarios
+            opciones = {"RFC7946": "YES"}
+        if ext == ".kmz":
+            _escribir_kmz(gdf, ruta)
+        else:
+            with _traducir_avisos(), _traducir_errores(ruta):
+                gdf.to_file(ruta, driver=_DRIVERS_GEO[ext], **opciones)
     else:
         if ext == ".dxf":
             gdf = _a_esquema_dxf(gdf, ruta)
+        if ext == ".shp":
+            gdf = _sanear_campos(gdf, "SHP")
         with _traducir_avisos(), _traducir_errores(ruta):
             gdf.to_file(ruta)
 
     if _mostrar():
         print(f"guardar: '{ruta}' {len(gdf)} entidades")
     return ruta
+
+
+def _escribir_kmz(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> None:
+    """KMZ con todo en un solo `doc.kml`.
+
+    LIBKML deja en `doc.kml` solo un NetworkLink a `layers/<capa>.kml`. Google
+    Earth lo sigue; los visores web y ArcGIS no, y muestran el KMZ vacío. Se
+    escribe el KML aparte y se comprime con el nombre que todos buscan.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        kml = os.path.join(tmp, os.path.splitext(os.path.basename(str(ruta)))[0] + ".kml")
+        with _traducir_avisos(), _traducir_errores(ruta):
+            gdf.to_file(kml, driver="LIBKML")
+        with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(kml, "doc.kml")
 
 
 def _a_esquema_dxf(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
@@ -813,19 +926,27 @@ def convertir(
     se pasa; la geometría decide waypoints o track).
     """
     if str(entrada).lower().endswith(".gpx"):
-        gdf = _cargar_gpx_limpio(entrada, capa)
+        gdf = cargar_gpx(entrada, capa)
     else:
         gdf = cargar(entrada, capa=capa)
     return guardar(gdf, salida, gpx_como=gpx_como)
 
 
-def _cargar_gpx_limpio(ruta: str | PathLike[str], capa: str | None) -> gpd.GeoDataFrame:
-    """Carga un GPX con la tabla de atributos limpia.
+def cargar_gpx(ruta: str | PathLike[str], capa: str | None = None) -> gpd.GeoDataFrame:
+    """Carga un GPX con la tabla de atributos limpia, eligiendo la capa con datos.
 
-    Waypoints -> cargar_waypoints; tracks -> cargar_tracks. Si no se indica
-    `capa`, elige la que trae datos. Rutas (routes) u otras capas caen al
-    lector genérico. ponytail: solo waypoints y tracks tienen tabla limpia,
-    que son los que exporta el GPS aquí; agrega routes si algún día hace falta.
+    Un GPX lleva cinco capas (waypoints, routes, tracks, route_points,
+    track_points) y `cargar` lee la primera aunque esté vacía: un GPX de solo
+    tracks sale sin entidades. Aquí, sin `capa`, se lee la primera que trae
+    datos (waypoints > routes > tracks). Waypoints van por `cargar_waypoints`
+    y tracks por `cargar_tracks`, con fecha y hora legibles; el resto, por
+    `cargar`. Es lo que usa `convertir` con un .gpx de entrada.
+
+        pts = geo.cargar_gpx("campo.gpx")                 # la capa con datos
+        trk = geo.cargar_gpx("campo.gpx", capa="tracks")
+
+    ponytail: un GPX con waypoints Y tracks devuelve solo los waypoints; pasa
+    `capa=` para el otro. Routes no tiene tabla limpia: no la exporta el GPS aquí.
     """
     if capa is None:
         capa = _capa_gpx_con_datos(ruta)
@@ -861,6 +982,56 @@ def _a_geografico(gdf: gpd.GeoDataFrame, ext: str) -> gpd.GeoDataFrame:
             print(f"guardar: reproyectando a EPSG:4326 para {ext}")
         return gdf.to_crs(epsg=4326)
     return gdf
+
+
+def _redondear_grados(gdf: gpd.GeoDataFrame, decimales: int | None) -> gpd.GeoDataFrame:
+    """Coordenadas en grados a `decimales` (6 si None); dice cuánto se movió."""
+    n = 6 if decimales is None else decimales
+    if n > 9:
+        print(
+            f"Aviso guardar: {n} decimales de grado son menos de 1 mm: se escribe "
+            "más precisión de la que existe. Haz: deja decimales=None (6, ~10 cm)"
+        )
+    antes = gdf.geometry.get_coordinates()
+    gdf = gdf.copy()
+    # include_z=None conserva la Z de los tracks; False la borraría
+    gdf[gdf.geometry.name] = shapely.transform(
+        gdf.geometry.values, lambda c: np.round(c, n), include_z=None
+    )
+    if _mostrar() and len(antes):
+        d = (gdf.geometry.get_coordinates() - antes).abs()
+        # grado a metros: 111.32 km en latitud, por cos(lat) en longitud
+        dx = d["x"] * np.cos(np.radians(antes["y"])) * 111_320
+        cm = float(np.hypot(dx, d["y"] * 111_320).max() * 100)
+        print(f"guardar: coordenadas a {n} decimales (desplazamiento máximo {cm:.1f} cm)")
+    return gdf
+
+
+def _avisar_constantes(gdf: gpd.GeoDataFrame) -> None:
+    """Avisa de columnas con el mismo valor (o nulo) en todas las filas.
+
+    No las quita: una constante puede ser dato (`PREDIO = "CUYUTLAN"`). Las de
+    capas de ESRI (`OBJECTID = 0`, `Shape_Area = 0.0`) viajan en silencio y
+    parecen medidas. Con una fila no avisa: ahí todo es constante.
+    """
+    if len(gdf) < 2:
+        return
+    fijas = []
+    for col in gdf.columns:
+        if col == gdf.geometry.name:
+            continue
+        try:
+            if gdf[col].nunique(dropna=False) == 1:
+                v = gdf[col].iloc[0]
+                fijas.append(f"{col}={'nulo' if pd.isna(v) else v}")
+        except TypeError:  # listas o dicts en la celda: no se comparan
+            continue
+    if fijas:
+        print(
+            f"Aviso guardar: {len(fijas)} columna(s) con el mismo valor en todas "
+            f"las filas: {', '.join(fijas)}.\n"
+            "   Haz: conservar_campos o eliminar_campos antes de guardar si no son dato."
+        )
 
 
 def _poligono_a_borde(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -984,6 +1155,128 @@ def cargar_tracks(ruta: str | PathLike[str], utc_offset: int = -6) -> gpd.GeoDat
     if _mostrar():
         print(f"cargar_tracks: '{ruta}' {len(salida)} tramos")
     return salida
+
+
+# Por formato: caracteres admitidos ademas de letras y digitos, primer
+# caracter valido y prefijo si no lo es, y por que.
+_REGLAS_CAMPO = {
+    # XML: `<ogr:SUP (ha)>` no es XML y el GPX no abre en ningun programa
+    "GPX": ("_.-", "[A-Za-z_]", "_", "para que el XML sea válido"),
+    # ArcGIS rechaza espacios, guiones, paréntesis y un primer caracter que no
+    # sea letra
+    "SHP": ("_", "[A-Za-z]", "C_", "ArcGIS solo admite letras, dígitos y _"),
+}
+
+
+def _nombre_campo(col: Any, formato: str) -> str:
+    """`col` en ASCII y con los caracteres que admite `formato`."""
+    extra, primero, prefijo, _ = _REGLAS_CAMPO[formato]
+    ascii_ = unicodedata.normalize("NFKD", str(col)).encode("ascii", "ignore").decode()
+    nuevo = re.sub(rf"[^A-Za-z0-9{re.escape(extra)}]+", "_", ascii_).strip("_") or "campo"
+    return nuevo if re.match(primero, nuevo) else prefijo + nuevo
+
+
+def _sanear_campos(gdf: gpd.GeoDataFrame, formato: str) -> gpd.GeoDataFrame:
+    """Renombra los campos que `formato` no admite, con aviso.
+
+    Se pasa a ASCII: qué acepta cada GPS o cada ArcGIS fuera de ASCII no está
+    documentado. Un nombre que choca con otro lleva sufijo `_2`, `_3`...
+    """
+    usados = {str(c) for c in gdf.columns}
+    cambios: dict[str, str] = {}
+    for col in gdf.columns:
+        if col == gdf.geometry.name:
+            continue
+        nuevo = _nombre_campo(col, formato)
+        if nuevo == col:
+            continue
+        base, k = nuevo, 2
+        while nuevo in usados:
+            nuevo, k = f"{base}_{k}", k + 1
+        usados.add(nuevo)
+        cambios[col] = nuevo
+    if not cambios:
+        return gdf
+    print(
+        f"Aviso guardar: {formato}: campos renombrados ({_REGLAS_CAMPO[formato][3]}): "
+        + ", ".join(f"'{a}' -> '{b}'" for a, b in cambios.items())
+    )
+    return gdf.rename(columns=cambios)
+
+
+def _avisar_texto_largo(gdf: gpd.GeoDataFrame) -> None:
+    """Avisa de texto que el .dbf corta: 254 BYTES por celda (UTF-8: Ñ ocupa 2)."""
+    largos = {}
+    for col in gdf.columns:
+        if col == gdf.geometry.name or not pd.api.types.is_string_dtype(gdf[col]):
+            continue
+        n = gdf[col].dropna().map(lambda v: len(str(v).encode("utf-8")))
+        if len(n) and n.max() > 254:
+            largos[col] = (int((n > 254).sum()), int(n.max()))
+    if largos:
+        print(
+            "Aviso guardar: SHP corta el texto a 254 bytes: "
+            + ", ".join(f"'{c}' ({k} fila(s), hasta {m})" for c, (k, m) in largos.items())
+            + ".\n   Haz: guarda en .gpkg si el texto completo importa."
+        )
+
+
+# Columnas de las que sale <name> si la capa no trae `name`, en este orden.
+_CAMPOS_NOMBRE = ("NOMBRE", "CLAVE", "ID")
+
+
+def _con_nombre(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
+    """Garantiza `<name>` en cada track y waypoint.
+
+    Hay apps y GPS que no importan un `<trk>` sin nombre, y en la lista del
+    equipo todos salen en blanco. Si la capa no trae `name`, se toma de
+    NOMBRE, CLAVE o ID cuando sus valores son únicos y sin nulos (un `Id` de
+    ESRI en 0 no distingue nada); si no, `<archivo> 1`, `<archivo> 2`...
+    """
+    if any(str(c).lower() == "name" for c in gdf.columns):
+        return gdf
+    gdf = gdf.copy()
+    por_mayus = {str(c).upper(): c for c in gdf.columns}
+    for cand in _CAMPOS_NOMBRE:
+        col = por_mayus.get(cand)
+        if col is not None and gdf[col].notna().all() and gdf[col].is_unique:
+            gdf["name"] = gdf[col].astype(str)
+            return gdf
+    base = os.path.splitext(os.path.basename(str(ruta)))[0]
+    gdf["name"] = [f"{base} {i}" for i in range(1, len(gdf) + 1)]
+    return gdf
+
+
+# Límites de importación de Garmin (Explore / Connect), citados en su foro:
+# un track con más puntos no se importa y una ruta se corta.
+_MAX_PUNTOS_TRACK = 10_000
+_MAX_PUNTOS_RUTA = 200
+_MAX_WAYPOINTS = 500
+
+
+def _avisar_limites_gps(gdf: gpd.GeoDataFrame, gpx_como: str | None) -> None:
+    """Avisa si el GPX pasa de lo que importa un GPS Garmin. No corta nada."""
+    lineas = gdf.geom_type.isin(["LineString", "MultiLineString"])
+    puntos = shapely.get_num_coordinates(gdf.geometry.values[lineas.to_numpy()])
+    tope, que = (
+        (_MAX_PUNTOS_RUTA, "ruta")
+        if gpx_como == "route"
+        else (_MAX_PUNTOS_TRACK, "track")
+    )
+    largos = int((puntos > tope).sum())
+    if largos:
+        print(
+            f"Aviso guardar: {largos} {que}(s) con más de {tope} puntos (el mayor, "
+            f"{int(puntos.max())}): Garmin no los importa o los corta.\n"
+            "   Haz: simplificar antes de guardar si va a un GPS."
+        )
+    n_wpt = int((~lineas).sum())
+    if n_wpt > _MAX_WAYPOINTS:
+        print(
+            f"Aviso guardar: {n_wpt} waypoints; Garmin importa hasta "
+            f"{_MAX_WAYPOINTS} por archivo.\n"
+            "   Haz: parte la capa en varios GPX si va a un GPS."
+        )
 
 
 def _lineas_a_track(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -1248,6 +1541,123 @@ def listar_capas(ruta: str | PathLike[str]) -> list[str]:
     if not nombres:
         print(f"Aviso listar_capas: '{ruta}' no declara ninguna capa")
     return nombres
+
+
+# Nombres de columna de coordenadas, en orden de preferencia (en minúsculas).
+_NOMBRES_X = ("x", "este", "easting", "lon", "lng", "long", "longitud", "longitude")
+_NOMBRES_Y = ("y", "norte", "northing", "lat", "latitud", "latitude")
+
+
+def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[str, Any]:
+    """Qué hay en un archivo SIN cargar sus entidades: capas, campos, tipo, CRS y conteo.
+
+    Lo primero que necesita una interfaz o un script que recibe archivos de
+    fuera, y en una capa estatal de 1 GB cuesta lo mismo que en una de 10 KB.
+    `describir` da más (`vacias`, `invalidas`) pero carga la capa entera.
+
+        geo.leer_cabecera("predio.gpkg")
+        {"capas": ["linderos", "pozos"], "capa": "linderos",
+         "campos": ["CLAVE", "SUP_HA"], "tipos": ["Polygon"],
+         "crs": "EPSG:32613", "epsg": 32613, "n": 14}
+
+    - `capas`: las del archivo si hay más de una; [] si hay una sola. En GPX
+      siempre [] y `capa` es la primera con datos (como `cargar_gpx`).
+    - `tipos`: familias sin "Multi" (`Point`, `LineString`, `Polygon`), o
+      None si la capa está vacía. KML y capas mixtas no declaran el tipo y se
+      leen SOLO las geometrías; un tipo sin familia (`GeometryCollection`)
+      sale tal cual.
+    - `crs`: texto corto (`EPSG:32613`, o el nombre si no tiene código); None
+      si el archivo no trae.
+
+    Con un .csv o .xlsx lee una muestra de 200 filas con el mismo lector que
+    `cargar_puntos`, así que la cabecera y la carga no discrepan. Ahí `tipos`
+    es `["Point"]`, `crs`, `epsg` y `n` son None, y suma:
+
+    - `xy`: columnas X e Y sugeridas por nombre (`x`, `este`, `lon`... /
+      `y`, `norte`, `lat`...); si falta una, la primera columna libre.
+    - `columnas_lon` / `columnas_lat`: numéricas con |valor| <= 180 / <= 90
+      en la muestra. "En grados" es `x in columnas_lon and y in columnas_lat`.
+      ponytail: es solo un rango; una malla local de valores chicos también
+      pasa. Mirar la columna contigua si llega a confundir.
+    """
+    _exigir_archivo(ruta, carpeta_ok=True)
+    ext = os.path.splitext(str(ruta))[1].lower()
+    if ext in _EXT_TABLA | {".xls"}:
+        return _cabecera_tabla(ruta)
+
+    from pyogrio import read_dataframe, read_info  # ya viene con geopandas
+
+    with _traducir_avisos(), _traducir_errores(ruta):
+        nombres = [str(n) for n in gpd.list_layers(ruta)["name"]]
+    if ext == ".gpx":
+        capas: list[str] = []
+        capa = capa or _capa_gpx_con_datos(ruta)
+    else:
+        capas = nombres if len(nombres) > 1 else []
+        capa = capa or (nombres[0] if nombres else None)
+    if capa is not None and capa not in nombres:
+        raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {nombres}")
+    with _traducir_avisos(), _traducir_errores(ruta):
+        info = read_info(ruta, layer=capa, force_feature_count=True)
+        n = int(info["features"])
+        declarado = info["geometry_type"] or ""
+        tipos = {f for f in ("Point", "LineString", "Polygon") if f in declarado}
+        if not tipos and n:  # KML o capa mixta: el driver no lo declara
+            geoms = read_dataframe(ruta, layer=capa, columns=[])
+            tipos = set(geoms.geom_type.dropna().str.replace("Multi", "", regex=False))
+    crs = CRS.from_user_input(info["crs"]) if info["crs"] else None
+    cabecera = {
+        "capas": capas,
+        "capa": capa,
+        "campos": [str(c) for c in info["fields"]],
+        "tipos": sorted(tipos) or None,
+        "crs": _crs_corto(crs) if crs is not None else None,
+        "epsg": crs.to_epsg() if crs is not None else None,
+        "n": n,
+    }
+    if _mostrar():
+        print(
+            f"leer_cabecera: '{ruta}' capa {capa} | {n} entidades | tipos "
+            f"{cabecera['tipos']} | CRS {cabecera['crs']}"
+        )
+    return cabecera
+
+
+def _cabecera_tabla(ruta: str | PathLike[str]) -> dict[str, Any]:
+    """La parte de `leer_cabecera` para .csv / .xlsx: muestra de 200 filas."""
+    muestra = _leer_tabla(ruta, nrows=200)
+    muestra.columns = [str(c) for c in muestra.columns]
+    campos = list(muestra.columns)
+    bajas = {c.strip().lower(): c for c in campos}
+    x = next((bajas[n] for n in _NOMBRES_X if n in bajas), None)
+    y = next((bajas[n] for n in _NOMBRES_Y if n in bajas), None)
+    libres = [c for c in campos if c not in (x, y)]
+    if x is None and libres:
+        x = libres.pop(0)
+    if y is None and libres:
+        y = libres.pop(0)
+    lon, lat = set(), set()
+    for c in campos:
+        v = pd.to_numeric(muestra[c], errors="coerce").dropna()
+        if len(v) and v.abs().max() <= 180:
+            lon.add(c)
+            if v.abs().max() <= 90:
+                lat.add(c)
+    cabecera = {
+        "capas": [],
+        "capa": None,
+        "campos": campos,
+        "tipos": ["Point"],
+        "crs": None,
+        "epsg": None,
+        "n": None,
+        "xy": (x, y),
+        "columnas_lon": lon,
+        "columnas_lat": lat,
+    }
+    if _mostrar():
+        print(f"leer_cabecera: '{ruta}' tabla | campos {campos} | xy sugeridas {x}, {y}")
+    return cabecera
 
 
 def describir(objeto: Any, capa: str | None = None) -> dict[str, Any]:

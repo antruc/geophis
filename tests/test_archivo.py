@@ -257,3 +257,109 @@ def test_guardar_puntos_con_longitud_geografica_no_avisa(tmp_path, capsys):
     )
     geo.guardar(pts, tmp_path / "p.gpkg")
     assert "no cuadra" not in capsys.readouterr().out
+
+
+def test_leer_cabecera_vectoriales(tmp_path):
+    import geopandas as gpd
+    from shapely.geometry import LineString, Point, box
+
+    pol = gpd.GeoDataFrame({"CLAVE": ["A", "B"]}, geometry=[box(0, 0, 1, 1)] * 2, crs=32613)
+    pozos = gpd.GeoDataFrame({"N": [1]}, geometry=[Point(0, 0)], crs=32613)
+    gpkg = tmp_path / "predio.gpkg"
+    pol.to_file(gpkg, layer="linderos")
+    pozos.to_file(gpkg, layer="pozos")
+    c = geo.leer_cabecera(gpkg)
+    assert c == {
+        "capas": ["linderos", "pozos"], "capa": "linderos", "campos": ["CLAVE"],
+        "tipos": ["Polygon"], "crs": "EPSG:32613", "epsg": 32613, "n": 2,
+    }
+    assert geo.leer_cabecera(gpkg, capa="pozos")["tipos"] == ["Point"]
+    with pytest.raises(ValueError, match="no tiene la capa 'x'"):
+        geo.leer_cabecera(gpkg, capa="x")
+
+    # KML no declara el tipo: sale de leer solo las geometrías
+    linea = gpd.GeoDataFrame({"Name": ["r"]}, geometry=[LineString([(0, 0), (1, 1)])], crs=4326)
+    kml = geo.guardar(linea, tmp_path / "r.kml")
+    c = geo.leer_cabecera(kml)
+    assert c["tipos"] == ["LineString"] and c["n"] == 1 and c["epsg"] == 4326
+
+    # GPX: la capa con datos, no la primera de las cinco
+    gpx = geo.guardar(linea, tmp_path / "r.gpx")
+    c = geo.leer_cabecera(gpx)
+    assert c["capas"] == [] and c["capa"] == "tracks" and c["tipos"] == ["LineString"]
+
+    vacia = tmp_path / "vacia.gpkg"
+    pol.iloc[:0].to_file(vacia)
+    assert geo.leer_cabecera(vacia)["tipos"] is None
+
+
+def test_leer_cabecera_tablas(tmp_path):
+    csv = tmp_path / "p.csv"
+    csv.write_text("id;este;norte;lon\n1;500000,5;2270000;-104,5\n", encoding="cp1252")
+    c = geo.leer_cabecera(csv)
+    assert c["campos"] == ["id", "este", "norte", "lon"] and c["xy"] == ("este", "norte")
+    assert c["columnas_lon"] == {"id", "lon"} and c["columnas_lat"] == {"id"}
+    assert c["tipos"] == ["Point"] and c["n"] is None
+
+    xlsx = geo.exportar_tabla(
+        __import__("pandas").DataFrame({"a": [1.0], "b": [20.5], "c": [-104.5]}), tmp_path / "p.xlsx"
+    )
+    c = geo.leer_cabecera(xlsx)
+    assert c["xy"] == ("a", "b") and c["columnas_lat"] == {"a", "b"}
+
+    roto = tmp_path / "roto.xlsx"
+    roto.write_bytes(b"xx")
+    with pytest.raises(ValueError, match="no es un Excel"):
+        geo.leer_cabecera(roto)
+    malo = tmp_path / "malo.shp"
+    malo.write_bytes(b"xx")
+    with pytest.raises(ValueError, match="no es un formato que se pueda leer"):
+        geo.leer_cabecera(malo)
+
+
+def _dos_predios(**attrs):
+    from shapely.geometry import box
+
+    return gpd.GeoDataFrame(
+        attrs,
+        geometry=[box(645000, 2270000, 645100, 2270100), box(645200, 2270000, 645300, 2270100)],
+        crs=32613,
+    )
+
+
+def test_geojson_sale_en_4326_rfc7946(tmp_path):
+    import json
+
+    ruta = geo.guardar(_dos_predios(CLAVE=["A", "B"]), tmp_path / "p.geojson")
+    j = json.load(open(ruta, encoding="utf-8"))
+    assert "crs" not in j
+    x, y = j["features"][0]["geometry"]["coordinates"][0][0]
+    assert -180 <= x <= 180 and -90 <= y <= 90
+    assert geo.cargar(ruta).crs.to_epsg() == 4326
+
+
+def test_kmz_un_solo_doc_kml_con_name(tmp_path):
+    import zipfile
+
+    ruta = geo.guardar(_dos_predios(CLAVE=["A", "B"]), tmp_path / "p.kmz")
+    z = zipfile.ZipFile(ruta)
+    assert z.namelist() == ["doc.kml"]
+    doc = z.read("doc.kml").decode("utf-8")
+    assert doc.count("<Placemark") == 2 and "<name>A</name>" in doc
+    assert len(geo.cargar(ruta)) == 2
+    kml = geo.guardar(_dos_predios(Id=[0, 0]), tmp_path / "q.kml")
+    assert "<name>q 1</name>" in open(kml, encoding="utf-8").read()
+
+
+def test_shp_nombres_arcgis_y_texto_largo(tmp_path, capsys):
+    capa = _dos_predios(**{"SUP (ha)": [1.0, 2.0], "1clave": [1, 2], "NOTA": ["ñ" * 200, None]})
+    assert set(geo.comprobar_nombres_shp(capa)) == {"SUP (ha)", "1clave"}
+    geo.guardar(capa, tmp_path / "p.shp")
+    salida = capsys.readouterr().out
+    assert "'SUP (ha)' -> 'SUP_ha'" in salida and "'1clave' -> 'C_1clave'" in salida
+    assert "'NOTA' (1 fila(s), hasta 400)" in salida  # bytes, no caracteres
+    assert "truncated" not in salida
+    assert list(geo.cargar(tmp_path / "p.shp").columns)[:3] == ["SUP_ha", "C_1clave", "NOTA"]
+    # con anchos= los nombres de `anchos` son los de antes
+    geo.guardar(capa, tmp_path / "q.shp", anchos={"SUP (ha)": (8, 2)})
+    assert "SUP_ha" in geo.cargar(tmp_path / "q.shp").columns

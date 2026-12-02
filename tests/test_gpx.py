@@ -124,3 +124,98 @@ def test_convertir_gpx_con_tramo_roto_falla_claro(gpx, tmp_path):
     )
     with pytest.raises(ValueError, match="tramo de un solo punto"):
         geo.convertir(gpx(roto), tmp_path / "salida.shp")
+
+
+def _poligono_utm(lado=100.0, **attrs):
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    return gpd.GeoDataFrame(attrs, geometry=[box(645000, 2270000, 645000 + lado, 2270000 + lado)] * len(next(iter(attrs.values()))), crs=32613)
+
+
+def test_gpx_6_decimales_por_defecto_y_atributos(tmp_path):
+    import re
+
+    capa = _poligono_utm(SUPERFICIE=[1.0, 1.0], CLAVE=["A", "B"])
+    ruta = geo.guardar(capa, tmp_path / "p.gpx")
+    texto = open(ruta, encoding="utf-8").read()
+    numeros = re.findall(r'<trkpt lat="([^"]+)" lon="([^"]+)"', texto)
+    numeros = [n for par in numeros for n in par]
+    assert numeros and all(len(n.split(".")[1]) <= 6 for n in numeros)
+    assert "SUPERFICIE" in texto
+
+
+def test_redondeo_no_quita_vertices_de_poligono_chico(tmp_path):
+    capa = _poligono_utm(lado=5.0, CLAVE=["A"])  # 25 m2 < 0.01 ha
+    ruta = geo.guardar(capa, tmp_path / "p.kml")
+    leida = geo.cargar(ruta)
+    assert len(leida.geometry.iloc[0].exterior.coords) == 5
+
+
+def test_decimales_fuera_de_formato_geografico_falla(tmp_path):
+    with pytest.raises(ValueError, match="decimales= solo aplica"):
+        geo.guardar(_poligono_utm(CLAVE=["A"]), tmp_path / "p.shp", decimales=6)
+    assert not (tmp_path / "p.shp").exists()
+
+
+def test_columna_constante_avisa_y_se_escribe(tmp_path, capsys):
+    capa = _poligono_utm(PREDIO=["CUYUTLAN", "CUYUTLAN"], CLAVE=["A", "B"])
+    geo.guardar(capa, tmp_path / "p.gpkg")
+    salida = capsys.readouterr().out
+    assert "1 columna(s) con el mismo valor" in salida and "PREDIO=CUYUTLAN" in salida
+    assert "CLAVE" not in salida.split("valor en todas las filas")[1].split("\n")[0]
+    assert "PREDIO" in geo.cargar(tmp_path / "p.gpkg").columns
+
+
+def test_shape_area_esri(tmp_path, capsys):
+    capa = _poligono_utm(Shape_Area=[10000.0])  # m2, cuadra
+    geo.guardar(capa, tmp_path / "a.gpkg")
+    assert "no cuadra" not in capsys.readouterr().out
+    # en 4326 tambien se compara (elipsoide): un 0 de ESRI avisa
+    geo.guardar(_poligono_utm(SUP_HA=[0.0]).to_crs(4326), tmp_path / "b.gpkg")
+    assert "'SUP_HA' no cuadra" in capsys.readouterr().out
+
+
+def test_cargar_gpx_elige_la_capa_con_datos(tmp_path):
+    ruta = tmp_path / "w.gpx"
+    ruta.write_text(WPT, encoding="utf-8")
+    assert len(geo.cargar_gpx(ruta)) == 1
+
+
+def test_gpx_campos_con_nombre_no_xml_quedan_validos(tmp_path, capsys):
+    import xml.etree.ElementTree as ET
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    capa = gpd.GeoDataFrame(
+        {"SUP (ha)": [1.0], "1clave": ["x"], "Año/mes": ["a"]},
+        geometry=[Point(-104.5, 20.5)], crs=4326,
+    )
+    ruta = geo.guardar(capa, tmp_path / "p.gpx")
+    ET.parse(ruta)  # antes: "not well-formed"
+    salida = capsys.readouterr().out
+    assert "'SUP (ha)' -> 'SUP_ha'" in salida and "'1clave' -> '_1clave'" in salida
+    assert "'Año/mes' -> 'Ano_mes'" in salida
+
+
+def test_gpx_siempre_lleva_name(tmp_path):
+    import xml.etree.ElementTree as ET
+
+    def nombres(ruta):
+        raiz = ET.parse(ruta).getroot()
+        return [e.text for e in raiz.iter("{http://www.topografix.com/GPX/1/1}name")]
+
+    # Id constante no distingue: sale del nombre del archivo
+    assert nombres(geo.guardar(_poligono_utm(Id=[0, 0]), tmp_path / "pred.gpx")) == ["pred 1", "pred 2"]
+    # CLAVE única sí
+    assert nombres(geo.guardar(_poligono_utm(CLAVE=["A", "B"]), tmp_path / "c.gpx")) == ["A", "B"]
+
+
+def test_gpx_avisa_limite_de_puntos_garmin(tmp_path, capsys):
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    linea = LineString([(-104 + i * 1e-5, 20) for i in range(10_001)])
+    geo.guardar(gpd.GeoDataFrame(geometry=[linea], crs=4326), tmp_path / "l.gpx")
+    assert "1 track(s) con más de 10000 puntos" in capsys.readouterr().out

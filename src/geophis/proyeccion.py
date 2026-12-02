@@ -5,7 +5,8 @@ from typing import Any
 
 import geopandas as gpd
 import numpy as np
-from pyproj import CRS, Transformer
+import pandas as pd
+from pyproj import CRS, Geod, Transformer
 from pyproj.transformer import AreaOfInterest, TransformerGroup
 
 # Exactitud (m) a partir de la cual el cambio de datum se avisa.
@@ -64,9 +65,13 @@ def _exigir_proyectado(gdf: gpd.GeoDataFrame | None, nombre: str = "capa") -> No
         )
 
 
-def _exigir_destino(destino: Any) -> None:
+def _exigir_destino(destino: Any, que: str = "destino") -> None:
     """Falla claro si el destino es None; to_crs(None) da 'Must pass either
-    crs or epsg', tres frames abajo y sin decir qué capa."""
+    crs or epsg', tres frames abajo y sin decir qué capa.
+
+    También lo usan las funciones que ASIGNAN un CRS (`cargar(crs=)`,
+    `cargar_puntos`, `crear_capa`): un EPSG que pyproj no conoce sale como
+    CRSError en inglés, que no es ValueError. `que` nombra el argumento."""
     if destino is None:
         raise ValueError(
             "destino de reproyección es None; si viene de crs.to_epsg(), ese "
@@ -76,7 +81,7 @@ def _exigir_destino(destino: Any) -> None:
         CRS.from_user_input(destino)
     except Exception as e:  # CRSError de pyproj, en inglés
         raise ValueError(
-            f"destino {destino!r} no es un CRS válido: usa un código EPSG (p. ej. "
+            f"{que} {destino!r} no es un CRS válido: usa un código EPSG (p. ej. "
             "32613 para UTM 13N, 4326 para lon/lat) o el .crs de otra capa"
         ) from e
 
@@ -164,3 +169,42 @@ def reproyectar(
         print(f"reproyectar: {nombre} a {CRS.from_user_input(destino).to_string()}")
     _avisar_datum(gdf, destino, nombre)
     return gdf.to_crs(destino)
+
+
+_GEOD = Geod(ellps="WGS84")
+
+
+def _area_m2(gdf: gpd.GeoDataFrame, geodesica: bool = False) -> pd.Series:
+    """Área de cada geometría en m², sea cual sea el CRS.
+
+    Proyectado: plana, convertida desde la unidad del CRS (un State Plane en
+    pies da ft²). Geográfico, o `geodesica=True`: sobre el elipsoide WGS84,
+    porque en grados el área plana no tiene unidad. `abs()` porque
+    `geometry_area_perimeter` da negativa con anillo horario.
+    """
+    _exigir_crs(gdf, "gdf")
+    if not (geodesica or gdf.crs.is_geographic):
+        return gdf.geometry.area * gdf.crs.axis_info[0].unit_conversion_factor ** 2
+    geo = gdf.geometry.to_crs(4326)
+    return pd.Series(
+        [0.0 if g is None else abs(_GEOD.geometry_area_perimeter(g)[0]) for g in geo],
+        index=gdf.index,
+        dtype=float,
+    )
+
+
+def _longitud_m(gdf: gpd.GeoDataFrame, geodesica: bool = False) -> pd.Series:
+    """Longitud (perímetro en polígonos) de cada geometría en m. Igual que `_area_m2`.
+
+    En geodésica sale de `geometry_length` y no de `geometry_area_perimeter`,
+    que en una línea da el doble (la cierra ida y vuelta).
+    """
+    _exigir_crs(gdf, "gdf")
+    if not (geodesica or gdf.crs.is_geographic):
+        return gdf.geometry.length * gdf.crs.axis_info[0].unit_conversion_factor
+    geo = gdf.geometry.to_crs(4326)
+    return pd.Series(
+        [0.0 if g is None else _GEOD.geometry_length(g) for g in geo],
+        index=gdf.index,
+        dtype=float,
+    )

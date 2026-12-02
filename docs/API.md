@@ -15,15 +15,17 @@ import geophis as geo
 | [`cargar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Lee capa vectorial (.shp/.gpkg/.geojson/.kml/.kmz/.gpx/.dxf/.gdb...; tabla de formatos en GEOPHIS.md) → GeoDataFrame; `crs=` asigna el CRS si el archivo no lo trae |
 | [`cargar_puntos`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Puntos desde CSV/Excel a GeoDataFrame; `epsg` fija el CRS y es obligatorio |
 | [`convertir`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | `cargar`+`guardar` en una línea |
-| [`guardar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Formato por extensión. .gpx/.kml/.kmz reproyecta a EPSG:4326 automáticamente; en .gpx la geometría decide waypoint o track (no pases `gpx_como`); `anchos=` fija el ancho de campo en .shp |
+| [`guardar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Formato por extensión. .gpx/.kml/.kmz/.geojson reproyecta a EPSG:4326 automáticamente (GeoJSON: RFC 7946; para UTM usa .gpkg); `decimales=` en esos formatos (6 por defecto); en .gpx la geometría decide waypoint o track (no pases `gpx_como`); `anchos=` fija el ancho de campo en .shp |
 | [`comprobar_nombres_shp`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict `{columna: motivo}` con las columnas que NO sobreviven a un `.shp`; vacío = todas pasan |
 | [`exportar_tabla`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Tabla de atributos sin geometría a `.csv`/`.xlsx`; en .xlsx con `hoja=`, encabezado fijo, anchos y fechas DD/MM/AAAA |
 | [`cargar_waypoints`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Waypoints GPX con tabla limpia (NAME, LAYER, ELEVATION, time ISO UTC, sym) |
+| [`cargar_gpx`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | GPX con tabla limpia; sin `capa`, la primera con datos |
 | [`cargar_tracks`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Tracks GPX, una línea por `<trkseg>` (NAME, LAYER, gpxx_DisplayColor, START_TIME, END_TIME en hora local) |
 | [`detectar_utm`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | EPSG del huso UTM (WGS84) del centroide de `gdf` |
 | [`detectar_cota`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Detecta el campo de cota y la equidistancia de una capa de curvas |
 | [`detectar_campo`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Columna cuyos valores contienen todo `vocabulario`, p. ej. `{'PERENNE','INTERMITENTE'}` |
 | [`listar_capas`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve lista de nombres de capa del archivo, sin cargar ninguna (lee el catálogo, no las entidades) |
+| [`leer_cabecera`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict con capas, campos, tipos, CRS y conteo sin cargar entidades; en CSV/.xlsx sugiere X/Y |
 | [`describir`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict con `n`, `tipos`, `crs`, `epsg`, `unidades`, `extension`, `campos`, `nulos`, `vacias`, `invalidas` |
 
 ## [tabla.py: la tabla de atributos](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos)
@@ -71,6 +73,7 @@ import geophis as geo
 | [`puntos_a_linea`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Puntos→línea en orden de filas; `campo` = una línea por grupo. ≥2 puntos |
 | [`puntos_a_poligono`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Puntos→polígono: `forma="orden"` (avisa del moño), `"convexa"` o `"concava"` (una pieza, todos los puntos dentro; `lado_max` en m). ≥3 puntos |
 | [`linea_a_poligono`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Cierra cada línea en polígono |
+| [`poligono_a_linea`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Contorno de cada polígono como línea (huecos incluidos) |
 | [`crear_cuadro`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Bounding box ampliado `margen`; en grados solo con margen 0 |
 | [`cuadros_mde`](../src/geophis/GEOPHIS.md#geometriapy-vector) | `(cuadro_recorte, cuadro_salida)`, el par de extents que pide `interpolar_mde` (práctica de ANUDEM) |
 | [`limpiar_vacias`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Quita geometrías vacías/nulas |

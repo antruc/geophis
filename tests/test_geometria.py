@@ -1217,3 +1217,21 @@ def test_isocronas_con_ancho_da_poligonos_que_no_se_pisan(gdf):
 def test_isocronas_cortes_no_crecientes_falla(gdf):
     with pytest.raises(ValueError, match="crecientes"):
         geo.isocronas(gdf(LineString([(0, 0), (10, 0)])), gdf(Point(0, 0)), 30, [10, 5])
+
+
+def test_poligono_a_linea_conserva_huecos_y_atributos():
+    import geopandas as gpd
+    from shapely.geometry import Point, Polygon
+
+    con_hueco = Polygon(
+        [(0, 0), (10, 0), (10, 10), (0, 10)], [[(4, 4), (6, 4), (6, 6), (4, 6)]]
+    )
+    capa = gpd.GeoDataFrame({"CLAVE": ["A"]}, geometry=[con_hueco], crs=32613)
+    lineas = geo.poligono_a_linea(capa)
+    assert lineas.geom_type.iloc[0] == "MultiLineString"
+    assert lineas.length.iloc[0] == pytest.approx(48)
+    assert lineas.crs == capa.crs and lineas["CLAVE"].iloc[0] == "A"
+    de_vuelta = geo.linea_a_poligono(geo.poligono_a_linea(capa.assign(geometry=[con_hueco.exterior.convex_hull])))
+    assert de_vuelta.area.iloc[0] == pytest.approx(100)
+    with pytest.raises(ValueError, match="debe ser de polígonos"):
+        geo.poligono_a_linea(gpd.GeoDataFrame(geometry=[Point(0, 0)], crs=32613))

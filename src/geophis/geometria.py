@@ -9,7 +9,6 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import shapely
-from pyproj import Geod
 from shapely.geometry import box, LineString, MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely import voronoi_polygons
@@ -22,8 +21,10 @@ from .proyeccion import (
     _UNIDADES_AREA,
     _UNIDADES_LONGITUD,
     _a_crs,
+    _area_m2,
     _exigir_crs,
     _exigir_proyectado,
+    _longitud_m,
 )
 from ._salida import _mostrar
 
@@ -590,8 +591,34 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             )
         return Polygon(coords)
 
+    # sin esto, una capa de puntos fallaba con "al menos 3 vértices", que
+    # manda a revisar la línea cuando el problema es que no hay líneas
+    otros = set(gdf.geom_type.dropna()) - {"LineString", "MultiLineString"}
+    if otros:
+        raise ValueError(
+            f"linea_a_poligono: `gdf` debe ser de líneas; llegaron geometrías de "
+            f"tipo {sorted(otros)}. Puntos: une antes con puntos_a_linea"
+        )
     salida = gdf.copy()
     salida[salida.geometry.name] = gdf.geometry.apply(_poligono)
+    return salida
+
+
+def poligono_a_linea(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """El contorno de cada polígono como línea, con sus atributos y CRS.
+
+    El par de `linea_a_poligono`. Los huecos (anillos interiores) se conservan:
+    un polígono con hueco sale como MultiLineString, exterior primero. Para
+    quedarte con el exterior, `separar_multipartes` y filtra la primera parte.
+    """
+    otros = set(gdf.geom_type.dropna()) - {"Polygon", "MultiPolygon"}
+    if otros:
+        raise ValueError(
+            f"poligono_a_linea: `gdf` debe ser de polígonos; llegaron geometrías "
+            f"de tipo {sorted(otros)}"
+        )
+    salida = gdf.copy()
+    salida[salida.geometry.name] = gdf.boundary
     return salida
 
 
@@ -690,51 +717,12 @@ def reparar_geometrias(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     return salida.copy()
 
 
-_GEOD = Geod(ellps="WGS84")
-
-
 def _factor_unidad(unidad: str, tabla: dict[str, float], que: str) -> float:
     if unidad not in tabla:
         raise ValueError(
             f"unidad de {que} {unidad!r} no válida; usa una de {list(tabla)}"
         )
     return tabla[unidad]
-
-
-def _area_m2(gdf: gpd.GeoDataFrame, geodesica: bool = False) -> pd.Series:
-    """Área de cada geometría en m², sea cual sea el CRS.
-
-    Proyectado: plana, convertida desde la unidad del CRS (un State Plane en
-    pies da ft²). Geográfico, o `geodesica=True`: sobre el elipsoide WGS84,
-    porque en grados el área plana no tiene unidad. `abs()` porque
-    `geometry_area_perimeter` da negativa con anillo horario.
-    """
-    _exigir_crs(gdf, "gdf")
-    if not (geodesica or gdf.crs.is_geographic):
-        return gdf.geometry.area * gdf.crs.axis_info[0].unit_conversion_factor ** 2
-    geo = gdf.geometry.to_crs(4326)
-    return pd.Series(
-        [0.0 if g is None else abs(_GEOD.geometry_area_perimeter(g)[0]) for g in geo],
-        index=gdf.index,
-        dtype=float,
-    )
-
-
-def _longitud_m(gdf: gpd.GeoDataFrame, geodesica: bool = False) -> pd.Series:
-    """Longitud (perímetro en polígonos) de cada geometría en m. Igual que `_area_m2`.
-
-    En geodésica sale de `geometry_length` y no de `geometry_area_perimeter`,
-    que en una línea da el doble (la cierra ida y vuelta).
-    """
-    _exigir_crs(gdf, "gdf")
-    if not (geodesica or gdf.crs.is_geographic):
-        return gdf.geometry.length * gdf.crs.axis_info[0].unit_conversion_factor
-    geo = gdf.geometry.to_crs(4326)
-    return pd.Series(
-        [0.0 if g is None else _GEOD.geometry_length(g) for g in geo],
-        index=gdf.index,
-        dtype=float,
-    )
 
 
 def calcular_superficie(

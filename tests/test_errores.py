@@ -122,3 +122,32 @@ def test_casos_sueltos(pol, capsys):
         geo.calcular_pendiente(np.ones(5), 1)
     with pytest.raises(TypeError, match="entero de 0 a 255"):
         geo.rasterizar(pol, (5, 5), TF, valor="id")
+
+
+def test_cargar_puntos_errores_en_espanol(tmp_path):
+    csv = tmp_path / "t.csv"
+    csv.write_text("x,y\n1,2\n3,4\n")
+    roto = tmp_path / "roto.xlsx"
+    roto.write_bytes(b"xx")
+    with pytest.raises(ValueError, match="no es un Excel que se pueda leer"):
+        geo.cargar_puntos(roto, "x", "y", 4326)
+    with pytest.raises(ValueError, match="no es un Excel que se pueda leer"):
+        geo.unir_campo(geo.cargar_puntos(csv, "x", "y", 4326), roto, "x")
+    with pytest.raises(ValueError, match="epsg 999999 no es un CRS válido"):
+        geo.cargar_puntos(csv, "x", "y", 999999)
+    with pytest.raises(ValueError, match="columnas distintas"):
+        geo.cargar_puntos(csv, "x", "x", 4326)
+
+
+def test_crs_inexistente_al_asignar(tmp_path, pol):
+    with pytest.raises(ValueError, match="crs 999999 no es un CRS válido"):
+        geo.crear_capa([Point(0, 0)], 999999)
+    geo.guardar(pol, tmp_path / "p.shp")
+    with pytest.raises(ValueError, match="crs 999999 no es un CRS válido"):
+        geo.cargar(tmp_path / "p.shp", crs=999999)
+
+
+def test_linea_a_poligono_con_puntos():
+    puntos = gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 1)], crs=UTM)
+    with pytest.raises(ValueError, match=r"debe ser de líneas.*\['Point'\].*puntos_a_linea"):
+        geo.linea_a_poligono(puntos)
