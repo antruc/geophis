@@ -35,6 +35,14 @@ _ERRORES_ES = {
         "   Haz: gdf[gdf.geom_type == 'Polygon']",
     ),
     "No such file or directory": (FileNotFoundError, "no existe el archivo '{ruta}'"),
+    # LIBKML: sin esto el error vuelca la entidad entera, cientos de caracteres
+    "Cannot translate feature": (
+        ValueError,
+        "'{ruta}': el formato no pudo escribir una geometría, casi siempre un "
+        "polígono inválido (que se cruza a sí mismo o casi sin ancho); corrígelo "
+        "en el SIG o guarda en .gpkg.\n"
+        "   Haz: reparar_geometrias(gdf) antes de guardar",
+    ),
 }
 
 

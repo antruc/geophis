@@ -611,7 +611,8 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Cierra cada línea de la capa en un polígono (sus vértices como contorno).
 
     Si la línea no está cerrada, el polígono la cierra uniendo el último punto
-    con el primero. Devuelve copia con los mismos atributos.
+    con el primero. Devuelve copia con los mismos atributos. AVISA si alguna
+    línea se cruza y deja un polígono inválido (KML/KMZ no lo escriben).
     """
 
     def _coords(g: BaseGeometry) -> list[tuple[float, ...]]:
@@ -650,6 +651,18 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         )
     salida = gdf.copy()
     salida[salida.geometry.name] = gdf.geometry.apply(_poligono)
+    # una ruta que se cruza da un polígono en moño; .shp y .gpkg lo escriben
+    # sin decir nada y KML lo rechaza, así que se avisa aquí, donde nace
+    geoms = salida.geometry
+    malos = geoms.index[geoms.notna() & ~geoms.is_valid]
+    if len(malos):
+        print(
+            f"Aviso linea_a_poligono: {len(malos)} de {len(salida)} polígonos no son "
+            f"válidos (el primero es la entidad {malos[0]}: "
+            f"{shapely.is_valid_reason(geoms[malos[0]])}); la línea se cruza a sí "
+            "misma. Revísalos en el SIG; KML y KMZ no los admiten.\n"
+            "   Haz: reparar_geometrias(gdf)"
+        )
     return salida
 
 

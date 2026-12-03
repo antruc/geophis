@@ -233,6 +233,24 @@ def test_linea_a_poligono_pocos_vertices_falla(gdf):
         geo.linea_a_poligono(gdf(buena, corta, corta))
 
 
+def test_linea_a_poligono_en_mono_avisa_y_kml_falla_en_espanol(gdf, tmp_path, capsys):
+    """Ruta que se cruza: .shp la escribía callada y KML volcaba la entidad en inglés."""
+    buena = LineString([(500000, 2300000), (500100, 2300000), (500100, 2300100)])
+    mono = LineString(
+        [(500000, 2300000), (500100, 2300100), (500100, 2300000), (500000, 2300100)]
+    )
+    r = geo.linea_a_poligono(gdf(buena, mono, crs=32613))
+    assert (
+        "1 de 2 polígonos no son válidos (el primero es la entidad 1"
+        in capsys.readouterr().out
+    )
+    with pytest.raises(
+        ValueError, match=r"(?s)no pudo escribir una geometría.*Haz: reparar"
+    ):
+        geo.guardar(r, tmp_path / "x.kml")
+    geo.guardar(geo.reparar_geometrias(r), tmp_path / "x.kml")
+
+
 def test_multipuntos_se_separan_o_se_nombran(gdf):
     from shapely.geometry import MultiPoint
 
