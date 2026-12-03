@@ -173,6 +173,27 @@ def test_puntos_a_poligono_concava_en_linea_falla():
         geo.puntos_a_poligono(pts, forma="concava")
 
 
+@pytest.mark.parametrize("forma", ["orden", "convexa", "concava"])
+def test_puntos_a_poligono_casi_en_linea_falla(forma):
+    """1.3 km con 7 cm de ancho: válido, pero el KML lo rechazaba al guardar."""
+    xs = [-104.7558 + i * 0.00027 for i in range(54)]
+    ys = [20.3043 + i * 0.00037 + (i % 2) * 1e-7 for i in range(54)]
+    pts = gpd.GeoDataFrame(geometry=gpd.points_from_xy(xs, ys), crs=4326)
+    with pytest.raises(ValueError, match="en línea"):
+        geo.puntos_a_poligono(pts, forma=forma)
+
+
+def test_puntos_a_poligono_concava_en_grados_vuelve_en_grados():
+    pts = _dos_nubes().to_crs(4326)
+    poly = geo.puntos_a_poligono(pts, forma="concava", lado_max=150)
+    assert poly.crs.to_epsg() == 4326
+    assert round(poly.to_crs(UTM).geometry.iloc[0].area) == round(
+        geo.puntos_a_poligono(_dos_nubes(), forma="concava", lado_max=150)
+        .geometry.iloc[0]
+        .area
+    )
+
+
 def test_puntos_a_poligono_concava_por_grupo():
     pts = _dos_nubes()
     pts["G"] = ["a"] * 5 + ["b"] * 5

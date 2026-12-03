@@ -15,7 +15,7 @@ from shapely import voronoi_polygons
 from shapely.errors import GEOSException
 from shapely.ops import unary_union, split
 
-from .archivo import _COLS_AREA, _COLS_LONGITUD
+from .archivo import _COLS_AREA, _COLS_LONGITUD, detectar_utm
 from .metrologia import _de_parametros
 from .proyeccion import (
     _UNIDADES_AREA,
@@ -474,6 +474,9 @@ def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDa
 
 
 _FORMAS_POLIGONO = ("orden", "convexa", "concava")
+# ancho medio (2 * área / perímetro) de la envolvente por debajo del cual los
+# puntos se tratan como alineados
+_ANCHO_MIN_M = 1.0
 
 
 def puntos_a_poligono(
@@ -493,7 +496,10 @@ def puntos_a_poligono(
             de una pieza, pero cubre todo el vacío entre recorridos.
         "concava": parte de los triángulos de Delaunay y quita, solo desde el
             borde, los que tengan un lado mayor que `lado_max` (m). Siempre
-            sale UNA pieza, sin huecos, con todos los puntos dentro.
+            sale UNA pieza, sin huecos, con todos los puntos dentro. En
+            grados (KML, GPX) se calcula en el UTM del dato y vuelve a grados.
+    Puntos en línea (ancho medio de la envolvente < 1 m) fallan con las tres
+    formas: no encierran área y el polígono no se podría guardar.
     `lado_max`: solo con "concava". 0 (default) = lo más ajustado que sigue
         siendo una pieza; igual o mayor que la arista más larga = la convexa.
         Es un supuesto que se declara. Se imprime de referencia la rejilla
@@ -507,19 +513,45 @@ def puntos_a_poligono(
         raise ValueError(f"forma '{forma}': usa {', '.join(map(repr, _FORMAS_POLIGONO))}")
     if lado_max < 0:
         raise ValueError(f"lado_max {lado_max} debe ser >= 0 m")
+    crs_original = None
     if forma == "concava":
+        _exigir_crs(gdf, "gdf")
+        if gdf.crs.is_geographic:
+            # lado_max va en metros: se calcula en el UTM del dato y vuelve a su CRS
+            crs_original = gdf.crs
+            gdf = gdf.to_crs(detectar_utm(gdf))
         _exigir_proyectado(gdf, "gdf")
     elif lado_max:
         raise ValueError(
             f"lado_max es solo para forma='concava'; llegó con forma='{forma}'"
         )
+    if gdf.crs is None:
+        a_metros = 1.0
+    elif gdf.crs.is_geographic:
+        a_metros = 111_320.0  # ponytail: grado de ecuador, basta para un umbral
+    else:
+        a_metros = gdf.crs.axis_info[0].unit_conversion_factor
 
     def _poligono(sub: gpd.GeoDataFrame, que: str) -> BaseGeometry:
         pts = list(sub.geometry)
         if len(pts) < 3:
             raise ValueError(f"{que}: se necesitan al menos 3 puntos para un polígono")
+        # La envolvente no depende del orden: mide si los puntos encierran algo.
+        # Una tira de 1.3 km y 7 cm de ancho es válida, pero al redondear a 6
+        # decimales al guardar se cruza sola y el KML la rechaza.
+        envolvente = unary_union(pts).convex_hull
+        ancho = (
+            2 * envolvente.area / envolvente.length * a_metros
+            if envolvente.geom_type == "Polygon"
+            else 0.0
+        )
+        if ancho < _ANCHO_MIN_M:
+            raise ValueError(
+                f"{que}: los puntos están en línea o repetidos (ancho medio "
+                f"{ancho:.2f} m), no encierran área"
+            )
         if forma == "convexa":
-            return unary_union(pts).convex_hull
+            return envolvente
         if forma == "orden":
             pol = Polygon([(p.x, p.y) for p in pts])
             if not pol.is_valid:
@@ -563,7 +595,8 @@ def puntos_a_poligono(
         grupos = list(gdf.groupby(campo, sort=False))
         geoms = [_poligono(sub, f"{campo}={clave}") for clave, sub in grupos]
         datos = {campo: [clave for clave, _ in grupos]}
-    return gpd.GeoDataFrame(datos, geometry=geoms, crs=gdf.crs)
+    res = gpd.GeoDataFrame(datos, geometry=geoms, crs=gdf.crs)
+    return res if crs_original is None else res.to_crs(crs_original)
 
 
 def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
