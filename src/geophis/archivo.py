@@ -785,7 +785,10 @@ def guardar(
             # GPX reserva 'fid'; un SHP sin atributos trae esa columna y revienta.
             gdf = gdf.drop(columns=[c for c in gdf.columns if c.lower() == "fid"])
             gdf = _poligono_a_borde(gdf)
-            gdf = _multipunto_a_puntos(gdf)
+            gdf = _multipunto_a_puntos(
+                gdf,
+                "guardar: GPX no admite multipuntos; se exporta un waypoint por punto",
+            )
             hay_lineas = gdf.geom_type.isin(["LineString", "MultiLineString"]).any()
             if gpx_como is not None and not hay_lineas:
                 print(
@@ -1051,12 +1054,14 @@ def _poligono_a_borde(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     return gdf
 
 
-def _multipunto_a_puntos(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """GPX no admite MultiPoint; lo separa en un waypoint por punto."""
+def _multipunto_a_puntos(gdf: gpd.GeoDataFrame, aviso: str) -> gpd.GeoDataFrame:
+    """Separa cada MultiPoint en una fila por punto, en su orden, y lo avisa.
+
+    `aviso` va tras "Aviso " (p. ej. "guardar: GPX no admite..."). Sin
+    multipuntos devuelve la misma capa, sin copia.
+    """
     if (gdf.geom_type == "MultiPoint").any():
-        print(
-            "Aviso guardar: GPX no admite multipuntos; se exporta un waypoint por punto"
-        )
+        print(f"Aviso {aviso}")
         gdf = gdf.explode(index_parts=False).reset_index(drop=True)
     return gdf
 

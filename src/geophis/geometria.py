@@ -15,7 +15,7 @@ from shapely import voronoi_polygons
 from shapely.errors import GEOSException
 from shapely.ops import unary_union, split
 
-from .archivo import _COLS_AREA, _COLS_LONGITUD, detectar_utm
+from .archivo import _COLS_AREA, _COLS_LONGITUD, _multipunto_a_puntos, detectar_utm
 from .metrologia import _de_parametros
 from .proyeccion import (
     _UNIDADES_AREA,
@@ -448,9 +448,13 @@ def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDa
     Con `campo` genera una línea por cada valor distinto de esa columna
     (agrupación); sin él, todos los puntos forman una sola línea. El orden es
     el de las filas: si necesitas otro, ordénalo al cargar con `cargar_puntos(..., orden=...)`.
-    Requiere al menos 2 puntos por línea.
+    Requiere al menos 2 puntos por línea. Los multipuntos se separan en sus
+    puntos, en orden.
     """
 
+    gdf = _multipunto_a_puntos(
+        gdf, "puntos_a_linea: los multipuntos se separan en puntos sueltos"
+    )
     _exigir_puntos(gdf, "gdf", None)
     if campo is not None and campo not in gdf.columns:
         raise ValueError(
@@ -513,6 +517,9 @@ def puntos_a_poligono(
         raise ValueError(f"forma '{forma}': usa {', '.join(map(repr, _FORMAS_POLIGONO))}")
     if lado_max < 0:
         raise ValueError(f"lado_max {lado_max} debe ser >= 0 m")
+    gdf = _multipunto_a_puntos(
+        gdf, "puntos_a_poligono: los multipuntos se separan en puntos sueltos"
+    )
     crs_original = None
     if forma == "concava":
         _exigir_crs(gdf, "gdf")
@@ -606,23 +613,21 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     con el primero. Devuelve copia con los mismos atributos.
     """
 
-    def _poligono(g: BaseGeometry) -> Polygon:
+    def _coords(g: BaseGeometry) -> list[tuple[float, ...]]:
         # ponytail: asume LineString simple; MultiLineString usa el primer tramo.
+        return (
+            list(g.geoms[0].coords)
+            if g.geom_type == "MultiLineString"
+            else list(g.coords)
+        )
+
+    def _poligono(g: BaseGeometry) -> Polygon:
         if g.geom_type == "MultiLineString" and len(g.geoms) > 1:
             print(
                 f"Aviso linea_a_poligono: línea de {len(g.geoms)} tramos, solo se "
                 "cierra el primero. Pasa antes separar_multipartes(gdf)"
             )
-        coords = (
-            list(g.geoms[0].coords)
-            if g.geom_type == "MultiLineString"
-            else list(g.coords)
-        )
-        if len(coords) < 3:
-            raise ValueError(
-                "la línea necesita al menos 3 vértices para cerrar un polígono"
-            )
-        return Polygon(coords)
+        return Polygon(_coords(g))
 
     # sin esto, una capa de puntos fallaba con "al menos 3 vértices", que
     # manda a revisar la línea cuando el problema es que no hay líneas
@@ -631,6 +636,15 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         raise ValueError(
             f"linea_a_poligono: `gdf` debe ser de líneas; llegaron geometrías de "
             f"tipo {sorted(otros)}. Puntos: une antes con puntos_a_linea"
+        )
+    # Falla toda la capa, sin saltar: saltar perdería entidades en silencio.
+    # Antes del apply, para contarlas todas y no parar en la primera.
+    cortas = [i for i, g in gdf.geometry.items() if g is not None and len(_coords(g)) < 3]
+    if cortas:
+        raise ValueError(
+            f"{len(cortas)} de {len(gdf)} líneas tienen menos de 3 vértices y no "
+            f"cierran un polígono (la primera es la entidad {cortas[0]}): "
+            "bórralas o complétalas en el SIG"
         )
     salida = gdf.copy()
     salida[salida.geometry.name] = gdf.geometry.apply(_poligono)
@@ -2019,6 +2033,14 @@ def calcular_coordenadas(
         raise ValueError(f"formato '{formato}': usa 'decimal' o 'gms'")
     _exigir_crs(gdf, "gdf")
     tipos = set(gdf.geom_type.dropna())
+    # una fila con varios puntos no tiene UNA coordenada; el centroide de
+    # entidad_a_punto daría un sitio donde no hay ningún punto
+    if "MultiPoint" in tipos:
+        raise ValueError(
+            "la capa tiene multipuntos (varios puntos en una fila) y cada fila "
+            "lleva una sola coordenada: separa antes los puntos.\n"
+            "   Haz: separar_multipartes(gdf)"
+        )
     if tipos - {"Point"}:
         raise ValueError(
             f"calcular_coordenadas es solo para puntos y la capa trae {sorted(tipos)}: "
@@ -2591,6 +2613,8 @@ def _exigir_puntos(puntos: gpd.GeoDataFrame, nombre: str, cuantos: int | None) -
     solo_puntos = len(puntos) and (puntos.geom_type == "Point").all()
     if not solo_puntos or (cuantos is not None and len(puntos) != cuantos):
         que = f"exactamente {cuantos} puntos" if cuantos else "al menos un punto"
+        if (puntos.geom_type == "MultiPoint").any():
+            que += " sueltos, no multipuntos (varios puntos en una fila)"
         raise ValueError(
             f"`{nombre}` debe tener {que}; llegaron {len(puntos)} geometrías de "
             f"tipo {sorted(set(puntos.geom_type))}"

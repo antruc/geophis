@@ -227,8 +227,20 @@ def test_linea_a_poligono_multilinea_usa_primer_tramo(gdf):
 
 
 def test_linea_a_poligono_pocos_vertices_falla(gdf):
-    with pytest.raises(ValueError):
-        geo.linea_a_poligono(gdf(LineString([(0, 0), (1, 1)])))
+    buena = LineString([(0, 0), (100, 0), (100, 100)])
+    corta = LineString([(0, 0), (1, 1)])
+    with pytest.raises(ValueError, match=r"2 de 3 líneas .*la primera es la entidad 1"):
+        geo.linea_a_poligono(gdf(buena, corta, corta))
+
+
+def test_multipuntos_se_separan_o_se_nombran(gdf):
+    from shapely.geometry import MultiPoint
+
+    mp = gdf(MultiPoint([(0, 0), (100, 0)]), MultiPoint([(100, 100), (0, 100)]))
+    assert len(geo.puntos_a_linea(mp).geometry.iloc[0].coords) == 4
+    assert geo.puntos_a_poligono(mp).geometry.iloc[0].area == pytest.approx(100 * 100)
+    with pytest.raises(ValueError, match="multipuntos"):
+        geo.calcular_coordenadas(mp)
 
 
 def test_crear_cuadro_con_margen(gdf, cuadrado):
