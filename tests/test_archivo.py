@@ -291,6 +291,8 @@ def test_leer_cabecera_vectoriales(tmp_path):
     kml = geo.guardar(linea, tmp_path / "r.kml")
     c = geo.leer_cabecera(kml)
     assert c["tipos"] == ["LineString"] and c["n"] == 1 and c["epsg"] == 4326
+    # los mismos campos que `cargar`: sin id, timestamp, tessellate...
+    assert c["campos"] == ["Name", "description"] == list(geo.cargar(kml).columns[:-1])
 
     # GPX: la capa con datos, no la primera de las cinco
     gpx = geo.guardar(linea, tmp_path / "r.gpx")

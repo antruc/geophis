@@ -1871,11 +1871,18 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         if not tipos and n and declarado is not None:  # el driver no lo declara
             geoms = read_dataframe(ruta, layer=capa, columns=[])
             tipos = set(geoms.geom_type.dropna().str.replace("Multi", "", regex=False))
+    campos = [str(c) for c in info["fields"]]
+    if ext in (".kml", ".kmz") and n:
+        # El esquema de LIBKML trae id, timestamp, tessellate... y la tabla de
+        # ArcGIS como un solo texto; los campos son los que da `cargar`.
+        # LIBKML ya parsea el KML entero para read_info: leerlo cuesta igual.
+        geoms = _callado(cargar)(ruta, capa=capa)
+        campos = [str(c) for c in geoms.columns if c != geoms.geometry.name]
     crs = CRS.from_user_input(info["crs"]) if info["crs"] else None
     cabecera = {
         "capas": capas,
         "capa": capa,
-        "campos": [str(c) for c in info["fields"]],
+        "campos": campos,
         "tipos": sorted(tipos) or None,
         "crs": _crs_corto(crs) if crs is not None else None,
         "epsg": crs.to_epsg() if crs is not None else None,
