@@ -1737,7 +1737,7 @@ def interpolar_mde(
         print(
             f"Aviso interpolar_mde: {ha:.2f} ha ({pct:.1f} %) del extent del MDE "
             f"{metodo.upper()} son planos exactos a la cota de una curva: {causa}.\n"
-            f"   Salen con 0 % de pendiente y sin orientación. Haz: {arreglo}. "
+            f"   Salen con 0 % de pendiente y sin orientación.\n   Haz: {arreglo}. "
             "`planos_de_curva` da la máscara."
         )
     return mde, tf

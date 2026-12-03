@@ -811,7 +811,7 @@ def test_cargar_puntos_sin_epsg_falla_como_cargar(tmp_path):
     """Solo avisaba y devolvía una capa sin CRS; `cargar` y `crear_capa` fallan."""
     ruta = tmp_path / "p.csv"
     ruta.write_text("x,y\n1,2\n")
-    with pytest.raises(ValueError, match="falta `epsg`"):
+    with pytest.raises(ValueError, match=r"(?s)falta el sistema de coordenadas.*Haz: epsg="):
         geo.cargar_puntos(ruta)
 
 

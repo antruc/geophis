@@ -166,7 +166,7 @@ def acondicionar_mde(mde_path: str | PathLike[str]) -> tuple["Grid", "Raster"]:
             # y el cuadro; aqui solo se avisa de que el hueco llego hasta el agua
             print(
                 "   Rellenadas con el vecino más cercano: la red ahí es geometría "
-                "inventada. Haz: da más curvas (aviso de `interpolar_mde`)."
+                "inventada.\n   Haz: da más curvas (aviso de `interpolar_mde`)."
             )
 
     # OJO al leer la salida: el mensaje de arriba cuenta NaN SIN DATO DE ORIGEN,
@@ -788,7 +788,7 @@ def delimitar_cuenca(
         if movido > diagonal:
             print(
                 f"   El punto NO caía sobre cauce (más de {diagonal:.1f} m, una "
-                "diagonal de celda). Haz: revisa la coordenada o baja el umbral."
+                "diagonal de celda).\n   Haz: revisa la coordenada o baja el umbral."
             )
     return gdf
 

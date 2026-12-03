@@ -107,7 +107,7 @@ Con varias llamadas a `derivar_parametros` sobre el mismo predio (otro método, 
 - Pasos numerados `# ── N. VERBO EN MAYÚSCULAS ──`, lineal, sin funciones propias, reasignando la misma variable (`gdf = geo.algo(gdf)`).
 - Tres o más casos parecidos → lista de tuplas y `for` (el orden puede codificar prioridad). Con dos, escribe los bloques directo.
 - `print()` como reporte. `geo.MOSTRAR = False` calla los reportes de la librería; los avisos de defecto salen igual.
-- Formato: el reporte empieza por `función:` y el aviso por `Aviso función:` en la columna 0, así que `grep ^Aviso` saca todos los avisos de una corrida. Los avisos de GDAL salen como `Aviso GDAL:`.
+- Formato: el reporte empieza por `función:` y el aviso por `Aviso función:` en la columna 0, así que `grep ^Aviso` saca todos los avisos de una corrida. Los avisos de GDAL salen como `Aviso GDAL:`. La pista de código de un aviso o un error va SIEMPRE en su propia línea `   Haz: ...`: el resto del mensaje se entiende sin ella, y una interfaz para quien no programa la quita borrando las líneas que empiezan por `   Haz:`.
 - `geo.NUCLEOS` (default: núcleos menos uno, prioridad baja) es cuántos procesos usan los barridos. Con una malla chica van solos en serie; `geo.NUCLEOS = 1` los fuerza en serie.
 - Variables en español y cortas (`gdf`, `capas`, `combinado`); constantes en mayúsculas. Antes de una corrida larga, `comprobar_nombres_shp(gdf)`: el `.shp` corta los nombres a 10 caracteres.
 

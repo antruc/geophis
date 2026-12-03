@@ -171,14 +171,14 @@ def _exigir_no_geografico(
         return
     if gdf.crs is None:
         print(
-            f"Aviso {quien}: la capa no tiene CRS: la medida va en unidades desconocidas. "
-            "Asígnalo al cargar, p. ej. cargar(ruta, crs=32613)"
+            f"Aviso {quien}: la capa no tiene CRS: la medida va en unidades desconocidas.\n"
+            "   Haz: cargar(ruta, crs=32613)"
         )
     elif gdf.crs.is_geographic:
         raise ValueError(
-            f"{quien}: la capa está en coordenadas geográficas ({gdf.crs.name}) y "
-            f"{que} se aplicaría en grados, no en metros. Proyecta antes: "
-            "`capa = reproyectar(capa, detectar_utm(capa))`."
+            f"la capa está en coordenadas geográficas ({gdf.crs.name}) y "
+            f"{que} se aplicaría en grados, no en metros: proyéctala antes a UTM.\n"
+            "   Haz: capa = reproyectar(capa, detectar_utm(capa))"
         )
 
 
@@ -564,8 +564,9 @@ def puntos_a_poligono(
             if not pol.is_valid:
                 print(
                     f"Aviso puntos_a_poligono: {que}: el polígono por orden no es válido "
-                    f"({shapely.is_valid_reason(pol)}); los puntos no siguen el contorno. "
-                    "Revísalo en el SIG o usa forma='convexa' o 'concava'"
+                    f"({shapely.is_valid_reason(pol)}); los puntos no siguen el contorno; "
+                    "revísalo en el SIG o une los puntos por su envolvente.\n"
+                    "   Haz: forma='convexa' o 'concava'"
                 )
             return pol
         nube = shapely.multipoints(pts)
@@ -625,7 +626,7 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         if g.geom_type == "MultiLineString" and len(g.geoms) > 1:
             print(
                 f"Aviso linea_a_poligono: línea de {len(g.geoms)} tramos, solo se "
-                "cierra el primero. Pasa antes separar_multipartes(gdf)"
+                "cierra el primero.\n   Haz: separar_multipartes(gdf) antes"
             )
         return Polygon(_coords(g))
 
@@ -634,8 +635,9 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     otros = set(gdf.geom_type.dropna()) - {"LineString", "MultiLineString"}
     if otros:
         raise ValueError(
-            f"linea_a_poligono: `gdf` debe ser de líneas; llegaron geometrías de "
-            f"tipo {sorted(otros)}. Puntos: une antes con puntos_a_linea"
+            f"la capa debe ser de líneas y trae geometrías de tipo {sorted(otros)}; "
+            "si son puntos, únelos antes en una línea.\n"
+            "   Haz: puntos_a_linea(gdf)"
         )
     # Falla toda la capa, sin saltar: saltar perdería entidades en silencio.
     # Antes del apply, para contarlas todas y no parar en la primera.
@@ -2043,8 +2045,9 @@ def calcular_coordenadas(
         )
     if tipos - {"Point"}:
         raise ValueError(
-            f"calcular_coordenadas es solo para puntos y la capa trae {sorted(tipos)}: "
-            "pasa antes por entidad_a_punto"
+            f"solo se calculan coordenadas de puntos y la capa trae {sorted(tipos)}: "
+            "convierte antes cada entidad en un punto.\n"
+            "   Haz: entidad_a_punto(gdf)"
         )
     destino = _a_crs(gdf, crs if crs is not None else gdf.crs, "gdf")
     geografico = destino.crs.is_geographic
@@ -2053,7 +2056,7 @@ def calcular_coordenadas(
     if formato == "gms":
         if not geografico:
             raise ValueError(
-                f"'gms' es para grados y {destino.crs} es proyectado: pasa crs=4326"
+                f"'gms' es para grados y {destino.crs} es proyectado.\n   Haz: crs=4326"
             )
         d = 2 if decimales is None else decimales
         salida["LAT_GMS"] = [_gms(v, d, "N", "S") for v in y]

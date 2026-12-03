@@ -50,10 +50,10 @@ def _exigir_proyectado(gdf: gpd.GeoDataFrame | None, nombre: str = "capa") -> No
     _exigir_crs(gdf, nombre)
     if gdf.crs.is_geographic:
         raise ValueError(
-            f"{nombre} está en coordenadas geográficas ({gdf.crs.name}): esta "
-            "función mide en METROS y en grados daría números con la unidad "
-            "equivocada, sin reventar. Proyecta antes: "
-            "`epsg = detectar_utm(predio); capa = reproyectar(capa, epsg)`."
+            f"la capa está en coordenadas geográficas ({gdf.crs.name}) y aquí se "
+            "mide en METROS: en grados saldrían números con la unidad equivocada. "
+            "Proyéctala antes a UTM.\n"
+            f"   Haz: {nombre} = reproyectar({nombre}, detectar_utm({nombre}))"
         )
     # un State Plane en pies pasa el filtro de arriba y daría ft2 con nombre de m2
     unidad = gdf.crs.axis_info[0]
@@ -81,8 +81,9 @@ def _exigir_destino(destino: Any, que: str = "destino") -> None:
         CRS.from_user_input(destino)
     except Exception as e:  # CRSError de pyproj, en inglés
         raise ValueError(
-            f"{que} {destino!r} no es un CRS válido: usa un código EPSG (p. ej. "
-            "32613 para UTM 13N, 4326 para lon/lat) o el .crs de otra capa"
+            f"{destino!r} no es un sistema de coordenadas (CRS) válido: usa un "
+            "código EPSG, p. ej. 32613 para UTM 13N o 4326 para lon/lat.\n"
+            f"   Haz: revisa `{que}`; vale un código EPSG o el .crs de otra capa"
         ) from e
 
 

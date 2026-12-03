@@ -99,7 +99,7 @@ def test_guardar_geometria_mixta_en_shp(tmp_path):
 
 @pytest.mark.parametrize("destino", [999999, "utm13"])
 def test_reproyectar_crs_invalido(pol, destino):
-    with pytest.raises(ValueError, match="no es un CRS válido"):
+    with pytest.raises(ValueError, match="no es un sistema de coordenadas"):
         geo.reproyectar(pol, destino)
 
 
@@ -133,23 +133,29 @@ def test_cargar_puntos_errores_en_espanol(tmp_path):
         geo.cargar_puntos(roto, "x", "y", 4326)
     with pytest.raises(ValueError, match="no es un Excel que se pueda leer"):
         geo.unir_campo(geo.cargar_puntos(csv, "x", "y", 4326), roto, "x")
-    with pytest.raises(ValueError, match="epsg 999999 no es un CRS válido"):
+    with pytest.raises(
+        ValueError, match=r"(?s)999999 no es un sistema.*Haz: revisa `epsg`"
+    ):
         geo.cargar_puntos(csv, "x", "y", 999999)
     with pytest.raises(ValueError, match="columnas distintas"):
         geo.cargar_puntos(csv, "x", "x", 4326)
 
 
 def test_crs_inexistente_al_asignar(tmp_path, pol):
-    with pytest.raises(ValueError, match="crs 999999 no es un CRS válido"):
+    with pytest.raises(
+        ValueError, match=r"(?s)999999 no es un sistema.*Haz: revisa `crs`"
+    ):
         geo.crear_capa([Point(0, 0)], 999999)
     geo.guardar(pol, tmp_path / "p.shp")
-    with pytest.raises(ValueError, match="crs 999999 no es un CRS válido"):
+    with pytest.raises(
+        ValueError, match=r"(?s)999999 no es un sistema.*Haz: revisa `crs`"
+    ):
         geo.cargar(tmp_path / "p.shp", crs=999999)
 
 
 def test_linea_a_poligono_con_puntos():
     puntos = gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 1)], crs=UTM)
     with pytest.raises(
-        ValueError, match=r"debe ser de líneas.*\['Point'\].*puntos_a_linea"
+        ValueError, match=r"(?s)debe ser de líneas.*\['Point'\].*Haz: puntos_a_linea"
     ):
         geo.linea_a_poligono(puntos)

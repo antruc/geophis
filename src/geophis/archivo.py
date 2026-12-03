@@ -228,9 +228,9 @@ def cargar(
     # geopandas devuelve un DataFrame pelado y `.crs` reventaría en inglés.
     if not isinstance(gdf, gpd.GeoDataFrame):
         raise ValueError(
-            f"'{ruta}' no tiene geometría, es una tabla. Con columnas de "
-            "coordenadas: cargar_puntos(ruta, x=, y=, epsg=). Para pegarla a una "
-            "capa por una clave: unir_campo"
+            f"'{ruta}' no tiene geometría, es una tabla: ábrela como puntos si "
+            "tiene columnas de coordenadas, o pégala a una capa por una clave.\n"
+            "   Haz: cargar_puntos(ruta, x=, y=, epsg=) o unir_campo"
         )
     # De donde salio la capa, para que `derivar_parametros` pueda reportarlo sin
     # que nadie lo teclee. Es BEST EFFORT: `.attrs` de pandas no sobrevive a
@@ -247,7 +247,8 @@ def cargar(
     elif gdf.crs is None:
         raise ValueError(
             f"'{ruta}' no trae CRS (un DXF nunca lo trae, un .shp sin .prj "
-            "tampoco): pasa crs=, p. ej. cargar(ruta, crs=32613)"
+            "tampoco): hay que decir en qué sistema están las coordenadas.\n"
+            "   Haz: cargar(ruta, crs=32613)"
         )
     # Polygon con MultiPolygon es normal (un .shp no los distingue): solo se
     # avisa si se mezclan FAMILIAS, y el filtro sugerido es el de la mayoritaria
@@ -257,7 +258,8 @@ def cargar(
         tipos = [mayor, "Multi" + mayor]
         print(
             f"Aviso cargar: '{ruta}' mezcla geometrías {sorted(set(gdf.geom_type.dropna()))}; "
-            f"separa con gdf[gdf.geom_type.isin({tipos})]"
+            "separa cada tipo en su capa.\n"
+            f"   Haz: gdf[gdf.geom_type.isin({tipos})]"
         )
     if _mostrar():
         print(f"cargar: '{ruta}' {len(gdf)} entidades | CRS: {_crs_corto(gdf.crs)}")
@@ -358,13 +360,13 @@ def cargar_puntos(
     _exigir_archivo(ruta)
     if epsg is None:
         raise ValueError(
-            "cargar_puntos: falta `epsg`, el CRS de las coordenadas: un CSV o Excel "
-            "no lo trae. Ej.: epsg=32613 para UTM 13N, epsg=4326 para lon/lat"
+            "falta el sistema de coordenadas (CRS): un CSV o Excel no lo trae.\n"
+            "   Haz: epsg=32613 para UTM 13N, epsg=4326 para lon/lat"
         )
     _exigir_destino(epsg, "epsg")
     if x == y:
         raise ValueError(
-            f"cargar_puntos: x e y son la misma columna ('{x}'): deben ser "
+            f"x e y son la misma columna ('{x}'): deben ser "
             "columnas distintas, o los puntos caen en la diagonal"
         )
     df = _leer_tabla(ruta)
@@ -389,7 +391,8 @@ def cargar_puntos(
         gdf.loc[sin_xy, "geometry"] = None
         print(
             f"Aviso cargar_puntos: {int(sin_xy.sum())} fila(s) sin coordenada en "
-            f"'{x}' o '{y}': quedan con geometría nula. Quítalas con limpiar_vacias"
+            f"'{x}' o '{y}': quedan con geometría nula.\n"
+            "   Haz: limpiar_vacias(gdf) para quitarlas"
         )
     if _mostrar():
         print(f"cargar_puntos: '{ruta}' {len(gdf)} puntos | CRS: {_crs_corto(gdf.crs)}")
@@ -999,7 +1002,7 @@ def _redondear_grados(gdf: gpd.GeoDataFrame, decimales: int | None) -> gpd.GeoDa
     if n > 9:
         print(
             f"Aviso guardar: {n} decimales de grado son menos de 1 mm: se escribe "
-            "más precisión de la que existe. Haz: deja decimales=None (6, ~10 cm)"
+            "más precisión de la que existe.\n   Haz: deja decimales=None (6, ~10 cm)"
         )
     antes = gdf.geometry.get_coordinates()
     gdf = gdf.copy()

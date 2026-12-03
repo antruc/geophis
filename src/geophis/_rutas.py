@@ -31,7 +31,8 @@ _ERRORES_ES = {
     "Attempt to write non-": (
         ValueError,
         "'{ruta}' admite un solo tipo de geometría y la capa los mezcla: separa "
-        "con gdf[gdf.geom_type == 'Polygon'] o guarda en .gpkg",
+        "cada tipo en su archivo o guarda en .gpkg.\n"
+        "   Haz: gdf[gdf.geom_type == 'Polygon']",
     ),
     "No such file or directory": (FileNotFoundError, "no existe el archivo '{ruta}'"),
 }
