@@ -50,6 +50,8 @@ Para automatizar el trabajo forestal y territorial que termina en un entregable:
 
 No hace teledetección clasificada ni geocodificación, ni se conecta con SIG de escritorio. Solo usa internet para bajar Sentinel-2 desde Earth Search
 
+**¿Necesitas una app simple para convertir archivos?** [Nahual](https://github.com/antruc/nahual) usa geophis para pasar de shp a kml, de gpx a shp, de Excel a kmz y más, en Windows y Linux, sin escribir código
+
 ## Instalación
 
 Requiere Python 3.11 a 3.14. Python 3.15 todavía no: una dependencia (scikit-image) no publica versión para 3.15
