@@ -34,9 +34,16 @@ def _exigir_crs(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
 
 
 def _a_crs(gdf: gpd.GeoDataFrame, crs: Any, nombre: str = "capa") -> gpd.GeoDataFrame:
-    """`gdf` en `crs`, exigiendo que tenga CRS. Sin copia si ya está en él."""
+    """`gdf` en `crs`, exigiendo que tenga CRS. Sin copia si ya está en él.
+
+    Avisa del cambio de datum como `reproyectar`: alinear unos cauces NAD27 a
+    un MDE en WGS84 los mueve 12 m, y aquí no se ve.
+    """
     _exigir_crs(gdf, nombre)
-    return gdf if gdf.crs == crs else gdf.to_crs(crs)
+    if gdf.crs == crs:
+        return gdf
+    _avisar_datum(gdf, crs, nombre, "alinear")
+    return gdf.to_crs(crs)
 
 
 def _exigir_proyectado(gdf: gpd.GeoDataFrame | None, nombre: str = "capa") -> None:

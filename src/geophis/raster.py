@@ -362,7 +362,7 @@ def mosaico(
                 o if o.crs == crs_sal else WarpedVRT(o, crs=crs_sal, resampling=metodo)
                 for o in origenes
             ]
-            m = mascara.to_crs(crs_sal)
+            m = _a_crs(mascara, crs_sal, "mascara")
             mx0, my0, mx1, my1 = m.total_bounds
             if not any(
                 f.bounds.left < mx1

@@ -75,3 +75,14 @@ def test_reproyectar_nad27_a_utm_avisa_datum(capsys):
     geo.reproyectar(_punto_utm13(4267), UTM)
     out = capsys.readouterr().out
     assert "cambio de datum" in out and "12 m" in out
+
+
+def test_alinear_capas_avisa_datum(capsys):
+    """`recortar` y las demás alinean con `_a_crs`: el cambio de datum no es mudo."""
+    capa = _punto_utm13(UTM).buffer(100).to_frame("geometry")
+    geo.recortar(capa, _punto_utm13(4267).to_crs(26713).buffer(200).to_frame("geometry"))
+    out = capsys.readouterr().out
+    assert "Aviso alinear: mascara: el cambio de datum" in out and "12 m" in out
+    # mismo datum: solo la proyección cambia, nada que avisar
+    geo.recortar(capa, capa.buffer(50).to_crs(4326).to_frame("geometry"))
+    assert "Aviso" not in capsys.readouterr().out

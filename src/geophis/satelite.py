@@ -50,7 +50,7 @@ from scipy.ndimage import binary_dilation
 from shapely.geometry import shape
 
 from .archivo import detectar_utm
-from .proyeccion import _exigir_crs
+from .proyeccion import _a_crs, _exigir_crs
 from .raster import (
     FloatArray,
     _paso,
@@ -373,7 +373,7 @@ def imagen_sentinel2(
         if crs is not None
         else CRS.from_epsg(_callado(detectar_utm)(predio))
     )
-    zona = predio.to_crs(crs_sal)
+    zona = _a_crs(predio, crs_sal, "predio")
     # Se LEE con holgura y se recorta al predio en la malla fina. Enmascarado
     # con el poligono a 20 m, la `scl` y el SWIR dejarian sin dato el anillo de
     # celdas de 10 m cuyo pixel de 20 m tiene el centro fuera.
