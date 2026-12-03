@@ -819,6 +819,8 @@ def test_linea_a_poligono_respeta_geometria_nula():
 
 def test_subdividir_sin_campo_area_lo_llena_entero():
     chico, grande = box(0, 0, 100, 100), box(1000, 0, 1400, 100)  # 1 ha y 4 ha
-    salida = geo.subdividir_por_area(gpd.GeoDataFrame(geometry=[chico, grande], crs=UTM), 2)
+    salida = geo.subdividir_por_area(
+        gpd.GeoDataFrame(geometry=[chico, grande], crs=UTM), 2
+    )
     assert salida["superficie_ha"].notna().all()
     assert salida["superficie_ha"].sum() == pytest.approx(5.0)

@@ -706,9 +706,26 @@ def _validar_anchos(
 # anterior: con un .sbn desfasado ArcGIS oculta entidades, y un .prj viejo
 # daría CRS a una capa que no lo tiene. Fuera el *.sr.lock: es ArcGIS abierto.
 _AUXILIARES_SHP = {
-    ".shp", ".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".fbn",
-    ".fbx", ".fix", ".atx", ".ain", ".aih", ".idm", ".ind", ".ixs", ".mxs",
-    ".qmd", ".shp.xml",
+    ".shp",
+    ".shx",
+    ".dbf",
+    ".prj",
+    ".cpg",
+    ".qix",
+    ".sbn",
+    ".sbx",
+    ".fbn",
+    ".fbx",
+    ".fix",
+    ".atx",
+    ".ain",
+    ".aih",
+    ".idm",
+    ".ind",
+    ".ixs",
+    ".mxs",
+    ".qmd",
+    ".shp.xml",
 }
 
 
@@ -1258,7 +1275,10 @@ def _capa_gpx_con_datos(ruta: str | PathLike[str]) -> str | None:
         try:
             # solo el conteo: leer la capa entera para contarla es un track de
             # miles de puntos por nada
-            if pyogrio.read_info(ruta, layer=capa, force_feature_count=True)["features"] > 0:
+            if (
+                pyogrio.read_info(ruta, layer=capa, force_feature_count=True)["features"]
+                > 0
+            ):
                 return capa
         except Exception:
             # GDAL no puede leerla (un <trkseg> de un punto, p. ej.): se devuelve

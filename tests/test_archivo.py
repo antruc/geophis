@@ -73,7 +73,14 @@ def test_guardar_shp_traduce_aviso_a_espanol(tmp_path, gdf, cuadrado, capsys):
 
 def test_guardar_shp_borra_indices_y_prj_viejos(tmp_path, gdf, cuadrado):
     # sobrescribir no deja índices de ArcGIS/QGIS ni el .prj de la capa anterior
-    viejos = ["capa.qix", "capa.SBN", "capa.sbx", "capa.CLASE.atx", "capa.shp.xml", "capa.prj"]
+    viejos = [
+        "capa.qix",
+        "capa.SBN",
+        "capa.sbx",
+        "capa.CLASE.atx",
+        "capa.shp.xml",
+        "capa.prj",
+    ]
     ajenos = ["capa.kml", "capa.shp.sr.lock", "otra.qix"]
     for n in viejos + ajenos:
         (tmp_path / n).write_text("viejo")
