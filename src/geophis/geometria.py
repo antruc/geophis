@@ -15,7 +15,13 @@ from shapely import voronoi_polygons
 from shapely.errors import GEOSException
 from shapely.ops import unary_union, split
 
-from .archivo import _COLS_AREA, _COLS_LONGITUD, _multipunto_a_puntos, detectar_utm
+from .archivo import (
+    _COLS_AREA,
+    _COLS_LONGITUD,
+    _motivo_invalido,
+    _multipunto_a_puntos,
+    detectar_utm,
+)
 from .metrologia import _de_parametros
 from .proyeccion import (
     _UNIDADES_AREA,
@@ -564,7 +570,7 @@ def puntos_a_poligono(
             if not pol.is_valid:
                 print(
                     f"Aviso puntos_a_poligono: {que}: el polígono por orden no es válido "
-                    f"({shapely.is_valid_reason(pol)}); los puntos no siguen el contorno; "
+                    f"({_motivo_invalido(pol)}); los puntos no siguen el contorno; "
                     "revísalo en el SIG o une los puntos por su envolvente.\n"
                     "   Haz: forma='convexa' o 'concava'"
                 )
@@ -659,7 +665,7 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         print(
             f"Aviso linea_a_poligono: {len(malos)} de {len(salida)} polígonos no son "
             f"válidos (el primero es la entidad {malos[0]}: "
-            f"{shapely.is_valid_reason(geoms[malos[0]])}); la línea se cruza a sí "
+            f"{_motivo_invalido(geoms[malos[0]])}); la línea se cruza a sí "
             "misma. Revísalos en el SIG; KML y KMZ no los admiten.\n"
             "   Haz: reparar_geometrias(gdf)"
         )

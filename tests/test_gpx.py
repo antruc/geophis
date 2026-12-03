@@ -147,7 +147,9 @@ def test_gpx_6_decimales_por_defecto_y_atributos(tmp_path):
     numeros = re.findall(r'<trkpt lat="([^"]+)" lon="([^"]+)"', texto)
     numeros = [n for par in numeros for n in par]
     assert numeros and all(len(n.split(".")[1]) <= 6 for n in numeros)
-    assert "SUPERFICIE" in texto
+    # GPX vanilla: sin <extensions>; CLAVE da el <name> y el resto se descarta
+    assert "<extensions>" not in texto and "SUPERFICIE" not in texto
+    assert "<name>A</name>" in texto
 
 
 def test_redondeo_no_quita_vertices_de_poligono_chico(tmp_path):
@@ -187,22 +189,23 @@ def test_cargar_gpx_elige_la_capa_con_datos(tmp_path):
     assert len(geo.cargar_gpx(ruta)) == 1
 
 
-def test_gpx_campos_con_nombre_no_xml_quedan_validos(tmp_path, capsys):
+def test_gpx_solo_esquema_gpx_y_avisa_lo_que_descarta(tmp_path, capsys):
     import xml.etree.ElementTree as ET
 
     import geopandas as gpd
     from shapely.geometry import Point
 
     capa = gpd.GeoDataFrame(
-        {"SUP (ha)": [1.0], "1clave": ["x"], "Año/mes": ["a"]},
+        {"NAME": ["p1"], "ELEVATION": [12.5], "SUP (ha)": [1.0], "Año/mes": ["a"]},
         geometry=[Point(-104.5, 20.5)],
         crs=4326,
     )
     ruta = geo.guardar(capa, tmp_path / "p.gpx")
-    ET.parse(ruta)  # antes: "not well-formed"
-    salida = capsys.readouterr().out
-    assert "'SUP (ha)' -> 'SUP_ha'" in salida and "'1clave' -> '_1clave'" in salida
-    assert "'Año/mes' -> 'Ano_mes'" in salida
+    ET.parse(ruta)  # nombres no XML ya no llegan al archivo
+    texto = open(ruta, encoding="utf-8").read()
+    assert "<name>p1</name>" in texto and "<ele>12.5</ele>" in texto
+    assert "<extensions>" not in texto
+    assert "se descartan ['SUP (ha)', 'Año/mes']" in capsys.readouterr().out
 
 
 def test_gpx_siempre_lleva_name(tmp_path):

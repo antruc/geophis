@@ -240,14 +240,19 @@ def test_linea_a_poligono_en_mono_avisa_y_kml_falla_en_espanol(gdf, tmp_path, ca
         [(500000, 2300000), (500100, 2300100), (500100, 2300000), (500000, 2300100)]
     )
     r = geo.linea_a_poligono(gdf(buena, mono, crs=32613))
+    aviso = capsys.readouterr().out
     assert (
-        "1 de 2 polígonos no son válidos (el primero es la entidad 1"
-        in capsys.readouterr().out
+        "1 de 2 polígonos no son válidos (el primero es la entidad 1: se cruza en ("
+        in aviso
     )
+    assert "Self-intersection" not in aviso
     with pytest.raises(
-        ValueError, match=r"(?s)no pudo escribir una geometría.*Haz: reparar"
+        ValueError,
+        match=r"(?s)1 de 2 geometrías no son válidas.*se cruza en \(.*Haz: reparar",
     ):
         geo.guardar(r, tmp_path / "x.kml")
+    # el aviso de GEOS ya no repite el cruce: guardar corta antes de GDAL
+    assert "cerca del punto" not in capsys.readouterr().out
     geo.guardar(geo.reparar_geometrias(r), tmp_path / "x.kml")
 
 

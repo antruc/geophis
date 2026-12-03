@@ -83,7 +83,8 @@ def test_puntos_con_atributos_ida_y_vuelta(tmp_path, capsys):
 
     w = gpd.read_file(gpx, layer="waypoints")
     assert list(w["name"]) == ["P1", "P2", "P2"]  # el multipunto se separa
-    assert list(w["ogr_CLAVE"]) == ["a", "b", "b"]
+    assert "ogr_CLAVE" not in w.columns  # GPX vanilla: CLAVE se descarta
+    assert list(w["ele"]) == [5.0, 6.0, 6.0]  # ELEVATION -> <ele>
     # GPX -> SHP (NAME, LAYER, ELEVATION...) -> GPX, sin tocar campos
     geo.convertir(gpx, str(tmp_path / "vuelta.shp"))
     geo.convertir(str(tmp_path / "vuelta.shp"), str(tmp_path / "vuelta.gpx"))

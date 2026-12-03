@@ -781,10 +781,6 @@ def guardar(
         gdf = _redondear_grados(_a_geografico(gdf, ext), decimales)
         opciones = {}
         if ext == ".gpx":
-            # Opción del ARCHIVO, no variable de entorno: sin ella GDAL rechaza
-            # todo campo fuera del esquema GPX ('NAME', 'CLAVE'...). Con ella
-            # 'NAME' cae en <name> y el resto en <extensions>.
-            opciones = {"GPX_USE_EXTENSIONS": "YES"}
             # GPX reserva 'fid'; un SHP sin atributos trae esa columna y revienta.
             gdf = gdf.drop(columns=[c for c in gdf.columns if c.lower() == "fid"])
             gdf = _poligono_a_borde(gdf)
@@ -800,10 +796,10 @@ def guardar(
                 )
             if gpx_como in (None, "track"):
                 gdf = _lineas_a_track(gdf)
-            gdf = _sanear_campos(gdf, "GPX")
-            gdf = _con_nombre(gdf, ruta)
+            gdf = _a_esquema_gpx(_con_nombre(gdf, ruta))
             _avisar_limites_gps(gdf, gpx_como)
         elif ext in (".kml", ".kmz"):
+            _exigir_validas_kml(gdf)
             gdf = _con_nombre(gdf, ruta)  # LIBKML pasa `name` a <name>
         else:
             # RFC 7946: sin miembro `crs` (siempre 4326) y anillos antihorarios
@@ -824,6 +820,86 @@ def guardar(
     if _mostrar():
         print(f"guardar: '{ruta}' {len(gdf)} entidades")
     return ruta
+
+
+# Esquema GPX 1.1 que GDAL escribe sin <extensions>: lo que lee cualquier GPS.
+_CAMPOS_GPX = {
+    "wpt": ("name", "cmt", "desc", "src", "sym", "type", "ele", "time"),
+    "trk": ("name", "cmt", "desc", "src", "type", "number"),
+}
+# Nombres que traen cargar_waypoints (ELEVATION) y un KML (description).
+_ALIAS_GPX = {"elevation": "ele", "description": "desc"}
+
+
+def _a_esquema_gpx(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Deja solo los campos del esquema GPX 1.1, con el nombre que GDAL pide.
+
+    Sin GPX_USE_EXTENSIONS el GPX sale como el de un GPS o Global Mapper:
+    `NAME` -> <name>, `ELEVATION` -> <ele>. El resto se descarta con aviso:
+    en <extensions><ogr:...> solo GDAL lo leía; BaseCamp y el GPS lo ignoran.
+    """
+    tipo = "wpt" if gdf.geom_type.eq("Point").all() else "trk"
+    nuevos: dict[Any, str] = {}
+    fuera = []
+    for col in gdf.columns:
+        if col == gdf.geometry.name:
+            continue
+        destino = _ALIAS_GPX.get(str(col).lower(), str(col).lower())
+        if destino in _CAMPOS_GPX[tipo] and destino not in nuevos.values():
+            nuevos[col] = destino
+        else:
+            fuera.append(col)
+    if fuera:
+        print(
+            f"Aviso guardar: GPX solo guarda {', '.join(_CAMPOS_GPX[tipo])}; "
+            f"se descartan {fuera}.\n"
+            "   Haz: guarda en .gpkg o .kml si esos campos importan"
+        )
+    return gdf.drop(columns=fuera).rename(columns=nuevos)
+
+
+# Motivos de shapely.is_valid_reason (GEOS, en inglés) en español.
+_MOTIVOS_ES = {
+    "Self-intersection": "se cruza",
+    "Ring Self-intersection": "el anillo se toca a sí mismo",
+    "Hole lies outside shell": "tiene un hueco fuera del contorno",
+    "Nested holes": "tiene un hueco dentro de otro",
+    "Interior is disconnected": "los huecos parten el interior",
+    "Nested shells": "tiene una parte dentro de otra",
+    "Duplicate Rings": "repite un anillo",
+    "Too few points in geometry component": "tiene una parte con menos de 3 vértices",
+    "Invalid Coordinate": "tiene una coordenada no válida",
+    "Ring is not closed": "un anillo no cierra",
+}
+
+
+def _motivo_invalido(geom: BaseGeometry) -> str:
+    """Por qué `geom` no es válida, en español: 'se cruza en (-104.96872, 20.39010)'."""
+    texto = shapely.is_valid_reason(geom)
+    m = re.match(r"(.+?)\[([^\s\]]+) ([^\s\]]+)", texto)
+    if not m:
+        return _MOTIVOS_ES.get(texto, texto)
+    x, y = float(m.group(2)), float(m.group(3))
+    d = 5 if abs(x) <= 360 else 2  # grados (~1 m) o metros
+    return f"{_MOTIVOS_ES.get(m.group(1), m.group(1))} en ({x:.{d}f}, {y:.{d}f})"
+
+
+def _exigir_validas_kml(gdf: gpd.GeoDataFrame) -> None:
+    """Falla en español si hay geometrías inválidas: LIBKML no escribe ninguna.
+
+    Sin esto GDAL soltaba el aviso de GEOS y luego "Cannot translate
+    feature", y el mismo cruce salía dos veces. Va tras redondear a 6
+    decimales, que puede cruzar una tira estrecha que antes era válida.
+    """
+    geoms = gdf.geometry
+    malas = geoms.index[geoms.notna() & ~geoms.is_valid]
+    if len(malas):
+        raise ValueError(
+            f"guardar: {len(malas)} de {len(gdf)} geometrías no son válidas (la "
+            f"primera es la entidad {malas[0]}: {_motivo_invalido(geoms[malas[0]])}); "
+            "KML y KMZ no las admiten. Corrígelas en el SIG o guarda en .gpkg.\n"
+            "   Haz: reparar_geometrias(gdf) antes de guardar"
+        )
 
 
 def _escribir_kmz(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> None:
@@ -1174,8 +1250,6 @@ def cargar_tracks(ruta: str | PathLike[str], utc_offset: int = -6) -> gpd.GeoDat
 # Por formato: caracteres admitidos ademas de letras y digitos, primer
 # caracter valido y prefijo si no lo es, y por que.
 _REGLAS_CAMPO = {
-    # XML: `<ogr:SUP (ha)>` no es XML y el GPX no abre en ningun programa
-    "GPX": ("_.-", "[A-Za-z_]", "_", "para que el XML sea válido"),
     # ArcGIS rechaza espacios, guiones, paréntesis y un primer caracter que no
     # sea letra
     "SHP": ("_", "[A-Za-z]", "C_", "ArcGIS solo admite letras, dígitos y _"),
