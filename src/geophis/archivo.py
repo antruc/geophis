@@ -1,6 +1,7 @@
 """Entrada y salida de capas (leer/escribir archivos vectoriales)."""
 
 import csv
+import html
 import os
 import re
 import shutil
@@ -227,6 +228,8 @@ def cargar(
     # el id del Placemark ("ID_00000") no es dato; sin esto un `Id` de ESRI
     # se leía como `Id2` porque chocaba con él
     gdf = gdf.drop(columns=[_CAMPO_ID_LIBKML], errors="ignore")
+    if str(ruta).lower().endswith((".kml", ".kmz")):
+        gdf = _limpiar_kml(gdf)
     # Sin geometría (CSV sin columna WKT, .dbf suelto, tabla de un GPKG)
     # geopandas devuelve un DataFrame pelado y `.crs` reventaría en inglés.
     if not isinstance(gdf, gpd.GeoDataFrame):
@@ -965,6 +968,96 @@ def _enteros_a_int32(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 
 
 _CAMPO_ID_LIBKML = "__geophis_sin_id__"
+
+# Columnas de presentación que LIBKML añade a todo KML, y los valores que
+# equivalen a no traerlas: el default de la norma KML 2.2 o "no indicado"
+# (-1 en tessellate, extrude y visibility). Con solo estos valores, guardar
+# de nuevo en KML da el mismo dibujo en Google Earth.
+_DEFAULTS_KML = {
+    "timestamp": (),
+    "begin": (),
+    "end": (),
+    "altitudeMode": ("clampToGround",),
+    "tessellate": (-1, 0),
+    "extrude": (-1, 0),
+    "visibility": (-1, 1),
+    "drawOrder": (0,),
+    "icon": ("",),
+    "snippet": ("",),
+}
+
+# Fila de la tabla que ArcGIS mete en <description>: <td>CAMPO</td><td>valor</td>
+_FILA_ARCGIS = re.compile(r"<tr[^>]*>\s*<td>([^<]*)</td>\s*<td>([^<]*)</td>\s*</tr>")
+
+
+def _limpiar_kml(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Quita las columnas de presentación sin dato y saca la tabla de ArcGIS.
+
+    LIBKML devuelve timestamp, tessellate, icon... aunque el KML no los
+    traiga, y llegaban vacíos al .shp. Solo se quitan si todas las filas
+    tienen el default; un `relativeToGround` o una fecha se quedan.
+    """
+    vacias = [
+        c
+        for c, defaults in _DEFAULTS_KML.items()
+        if c in gdf.columns and (gdf[c].isna() | gdf[c].isin(defaults)).all()
+    ]
+    return _atributos_de_arcgis(gdf.drop(columns=vacias))
+
+
+def _atributos_de_arcgis(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """La tabla HTML de `description` (KMZ de ArcGIS) como columnas.
+
+    ArcGIS no escribe ExtendedData: los atributos solo están en ese HTML, y
+    en un .shp el .dbf lo cortaba a 254 bytes. Se convierte solo si TODAS
+    las filas traen la tabla con los mismos campos; si no, `description`
+    queda como está. Los números pasan a número, salvo los que llevan ceros
+    a la izquierda (`007` es una clave).
+    """
+    if "description" not in gdf.columns or gdf["description"].isna().any():
+        return gdf
+    filas = [_FILA_ARCGIS.findall(str(d)) for d in gdf["description"]]
+    campos = [c for c, _ in filas[0]] if filas else []
+    if not campos or any([c for c, _ in f] != campos for f in filas):
+        return gdf
+    tabla = pd.DataFrame(
+        [[_valor_arcgis(v) for _, v in f] for f in filas],
+        columns=[html.unescape(c) for c in campos],
+        index=gdf.index,
+    )
+    for c in tabla.columns:
+        tabla[c] = _texto_a_numero(tabla[c])
+    choques = [c for c in tabla.columns if c in gdf.columns]
+    if choques:
+        print(
+            f"Aviso cargar: la tabla de description repite campos de la capa; "
+            f"se quedan los de la capa: {choques}"
+        )
+    salida = gdf.drop(columns="description").join(tabla.drop(columns=choques))
+    geom = salida.geometry.name
+    salida = salida[[c for c in salida.columns if c != geom] + [geom]]  # al final
+    if _mostrar():
+        print(f"cargar: atributos sacados de la tabla de ArcGIS: {list(tabla.columns)}")
+    return salida
+
+
+def _valor_arcgis(v: str) -> str | None:
+    """Celda de la tabla de ArcGIS a texto; `<Null>` y vacío son nulo."""
+    v = html.unescape(v).strip()
+    return None if v in ("", "<Null>") else v
+
+
+def _texto_a_numero(s: pd.Series) -> pd.Series:
+    """Texto a entero o decimal si TODOS sus valores lo son; si no, igual."""
+    t = s.dropna()
+    if t.empty or t.str.match(r"^-?0\d").any():  # ceros a la izquierda: clave
+        return s
+    num = pd.to_numeric(t, errors="coerce")
+    if num.isna().any():
+        return s
+    if t.str.fullmatch(r"-?\d+").all():
+        return pd.to_numeric(s).astype("Int64" if s.isna().any() else "int64")
+    return pd.to_numeric(s).astype(float)
 
 
 @contextmanager

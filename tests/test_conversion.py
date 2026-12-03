@@ -134,3 +134,56 @@ def test_esquemas_habituales_shp_kml_geojson(tmp_path):
     # GeoJSON: sin ruido de coma flotante (17 cifras daban ...700002)
     geo.guardar(capa, tmp_path / "p.geojson")
     assert '"SUPERFICIE": 59.0160510337,' in open(tmp_path / "p.geojson").read()
+
+
+def _placemark(nombre, clave, x, extra=""):
+    filas = "".join(
+        f"<tr><td>{c}</td><td>{v}</td></tr>"
+        for c, v in (("CLAVE", clave), ("ET_X", x), ("NOTA", "&lt;Null&gt;"))
+    )
+    return (
+        f"<Placemark><name>{nombre}</name><description><![CDATA[<html><body>"
+        f"<table><tr><td>0</td></tr><tr><td><table>{filas}</table></td></tr>"
+        f"</table></body></html>]]></description>{extra}"
+        "<Point><coordinates>-104.75,20.30,0</coordinates></Point></Placemark>"
+    )
+
+
+def test_cargar_kml_quita_presentacion_y_saca_tabla_de_arcgis(tmp_path):
+    kml = tmp_path / "arcgis.kml"
+    cabeza = '<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+    kml.write_text(
+        cabeza
+        + _placemark("1", "007", "525499.08697")
+        + _placemark("2", "012", "525527.29486", "<visibility>0</visibility>")
+        + "</Document></kml>",
+        encoding="utf-8",
+    )
+    g = geo.cargar(kml)
+    # sin dato se van; visibility=0 (oculto) no es el default y se queda
+    for c in (
+        "timestamp",
+        "tessellate",
+        "extrude",
+        "icon",
+        "altitudeMode",
+        "description",
+    ):
+        assert c not in g.columns
+    assert "visibility" in g.columns
+    # la tabla de ArcGIS como columnas: ceros a la izquierda siguen texto
+    assert g["CLAVE"].tolist() == ["007", "012"]
+    assert g["ET_X"].tolist() == [525499.08697, 525527.29486]
+    assert g["NOTA"].isna().all()
+    assert g.columns[-1] == g.geometry.name
+
+    # sin la tabla en todas las filas, description queda como está
+    kml.write_text(
+        cabeza
+        + _placemark("1", "007", "1")
+        + "<Placemark><description>Unknown Point Type</description>"
+        "<Point><coordinates>-104.75,20.30,0</coordinates></Point></Placemark>"
+        + "</Document></kml>",
+        encoding="utf-8",
+    )
+    assert "description" in geo.cargar(kml).columns
