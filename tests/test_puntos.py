@@ -248,3 +248,10 @@ def test_vertices_a_puntos_huecos_multipartes_y_atributos():
     assert list(pts["VERTICE"][:4]) == [1, 2, 3, 4]
     assert (pts.geometry.iloc[4].x, pts.geometry.iloc[4].y) == (40, 40)
     assert pts.crs == capa.crs
+
+
+def test_cargar_puntos_acepta_crs_como_texto(tmp_path):
+    ruta = tmp_path / "pts.csv"
+    pd.DataFrame(_ESQUINAS).to_csv(ruta, index=False)
+    gdf = geo.cargar_puntos(ruta, epsg=f"EPSG:{UTM}")
+    assert gdf.crs.to_epsg() == UTM

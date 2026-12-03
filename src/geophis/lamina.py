@@ -221,8 +221,10 @@ def _rango(valores: npt.NDArray[np.float64], paleta: str | None) -> tuple[float,
         raise ValueError("panel sin datos: todas las celdas son NaN")
     p2, p98 = (float(x) for x in np.percentile(v, [2, 98]))
     if paleta == "divergente":
-        m = max(abs(p2), abs(p98))
+        m = max(abs(p2), abs(p98)) or 1.0  # todo 0: sin esto, 0/0 al colorear
         return (-m, m)
+    if p2 == p98:  # panel constante: sin esto, 0/0 al colorear
+        return (p2 - 0.5, p98 + 0.5)
     return (p2, p98)
 
 
@@ -480,7 +482,7 @@ def lamina(
             d.text(
                 (xi + ancho_barra - f_ley.getlength(fin), yn), fin, font=f_ley, fill=negro
             )
-            if p["paleta"] == "divergente":
+            if p["paleta"] == "divergente" and vmin == -vmax:
                 d.text(
                     (xi + ancho_barra / 2 - f_ley.getlength("0") / 2, yn),
                     "0",

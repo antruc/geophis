@@ -1085,11 +1085,10 @@ def _resolver_parametros(
             f"curvas ({separacion:.1f}); el relieve entre curvas no se va a ver"
         )
 
-    # PISO antialias. Una sola comprobación cubre los dos caminos: la resolución
-    # que dio el usuario, y la derivada, que también puede caer bajo el piso
-    # porque `_redondear_limpio` redondea al valor limpio MÁS CERCANO y ese
-    # salta hacia abajo (λ/2 = 22 -> 20). Aquí se AVISA, no se corrige: quien
-    # llama decide, y una resolución que cambia sola no se puede citar.
+    # PISO antialias. Solo puede saltar con la resolución que dio el usuario:
+    # la derivada redondea HACIA ARRIBA y nunca cae bajo λ/2. Aquí se AVISA, no
+    # se corrige: quien llama decide, y una resolución que cambia sola no se
+    # puede citar.
     # Solo con spline: el rizo es de la RBF, el TIN no lo tiene.
     if (
         metodo in ("spline", "tps")
@@ -1547,10 +1546,9 @@ def interpolar_mde(
 
         λ/2 es además el PISO antialias de `resolucion_regla`: por debajo, el
         rizo del spline entre curvas entra por alias en la ventana 3x3 de Horn
-        y engorda la clase de pendiente más alta. Se avisa si la resolución cae
-        bajo ese piso, la hayas dado tú o la haya derivado esto (el redondeo al
-        valor limpio más cercano salta hacia abajo: λ/2 = 22 -> 20). Es un
-        aviso, no una corrección: una resolución que se mueve sola no se puede
+        y engorda la clase de pendiente más alta. Se avisa si la resolución que
+        das cae bajo ese piso; la derivada aquí redondea hacia arriba (λ/2 = 22
+        -> 25) y no lo cruza. Es un aviso, no una corrección: una resolución que se mueve sola no se puede
         citar, y con el piso por encima del techo de la UMM no hay valor bueno,
         solo la elección que `resolucion_regla` documenta.
     equidistancia : salto de cota entre curvas. Si None, se detecta (el paso de la

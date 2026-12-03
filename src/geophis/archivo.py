@@ -388,7 +388,7 @@ def cargar_puntos(
     gdf = gpd.GeoDataFrame(
         df,
         geometry=gpd.points_from_xy(df[x], df[y]),
-        crs=f"EPSG:{epsg}",
+        crs=epsg,
     )
     # una fila sin coordenada saldria como POINT (nan nan): ni nula ni vacia, asi
     # que `limpiar_vacias` y `describir` no la verian. Nula si la ven.
@@ -1252,9 +1252,13 @@ def _capa_gpx_con_datos(ruta: str | PathLike[str]) -> str | None:
     ponytail: si un GPX mezclara waypoints y tracks devuelve solo el primero;
     en ese caso pasa `capa=` explícito. No ha pasado con los archivos reales.
     """
+    import pyogrio  # ya viene con geopandas
+
     for capa in ("waypoints", "routes", "tracks"):
         try:
-            if len(gpd.read_file(ruta, layer=capa)) > 0:
+            # solo el conteo: leer la capa entera para contarla es un track de
+            # miles de puntos por nada
+            if pyogrio.read_info(ruta, layer=capa, force_feature_count=True)["features"] > 0:
                 return capa
         except Exception:
             # GDAL no puede leerla (un <trkseg> de un punto, p. ej.): se devuelve
@@ -1730,11 +1734,12 @@ def detectar_cota(
             f"{pasos[k]:g} m: {100 * cuentas[k] / cuentas.sum():.0f} %" for k in orden
         )
         print(f"   saltos entre cotas: {reparto}")
-        if len(filas) > 1 and filas[1][1] >= regularidad_min:
-            print(
-                f"Aviso detectar_cota: '{filas[1][0]}' también pasa (regularidad {filas[1][1]:.2f}, "
-                f"paso {filas[1][2]:g} m). Dos escaleras en la misma capa"
-            )
+    # FUERA de `geo.MOSTRAR`: dos columnas candidatas es un defecto, no reporte
+    if len(filas) > 1 and filas[1][1] >= regularidad_min:
+        print(
+            f"Aviso detectar_cota: '{filas[1][0]}' también pasa (regularidad {filas[1][1]:.2f}, "
+            f"paso {filas[1][2]:g} m). Dos escaleras en la misma capa"
+        )
     cotas = pd.to_numeric(curvas[col], errors="coerce")
     if cotas.isna().any():
         # sale siempre: son curvas que el MDE no va a ver

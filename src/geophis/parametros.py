@@ -721,7 +721,13 @@ def derivar_parametros(
     }
 
     if _mostrar():
-        tabla_procedencia(p)
+        tabla_procedencia(p)  # ya lleva el SIN MEDIR
+    elif sin_medir(p):
+        # sin la tabla, el aviso igual: un default que nadie ve es el defecto entero
+        print(
+            f"Aviso derivar_parametros: SIN MEDIR {', '.join(sin_medir(p))}. "
+            "Nadie eligió estos valores.\n   Haz: mídelos o decláralos con su razón."
+        )
     return p
 
 

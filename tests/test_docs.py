@@ -398,3 +398,24 @@ def test_la_receta_de_elegir_metodo_corre_entera():
     )
     assert [f["nombre"] for f in filas] == ["TIN", "SPLINE"]
     assert recomendada in ("TIN", "SPLINE")
+
+
+def test_ningun_aviso_vive_dentro_de_mostrar():
+    """Un aviso sale SIEMPRE: `geo.MOSTRAR` decide el reporte, no los defectos.
+
+    Las dos excepciones son parte de un reporte que alguien pidio leer.
+    """
+    permitidos = {"Aviso describir", "Aviso juzgar_clasificaciones"}
+    malos = []
+    for f in sorted((RAIZ / "src" / "geophis").glob("*.py")):
+        arbol = ast.parse(f.read_text(encoding="utf-8"))
+        for nodo in ast.walk(arbol):
+            # solo el cuerpo del `if`: el `else`/`elif` es justo la otra rama
+            if not (isinstance(nodo, ast.If) and "_mostrar" in ast.unparse(nodo.test)):
+                continue
+            for hijo in (m for b in nodo.body for m in ast.walk(b)):
+                texto = ast.unparse(hijo) if isinstance(hijo, ast.Call) else ""
+                if texto.startswith("print(") and "Aviso " in texto:
+                    if not any(p in texto for p in permitidos):
+                        malos.append(f"{f.name}:{hijo.lineno}")
+    assert not malos, f"avisos dentro de `if _mostrar()`: {malos}"

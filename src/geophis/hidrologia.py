@@ -385,17 +385,18 @@ def rellenar_sumideros(
             f"{ronda} ronda(s).\n   {tocadas} celda(s) de {z.size:,} subida(s), "
             f"como mucho {1000 * subida_max:.3f} mm."
         )
-        if n:
-            print(
-                f"Aviso rellenar_sumideros: NO CONVERGE, quedan {n}: es estructura "
-                "del MDE, no milímetros.\n   Haz: revisa los que quedan antes de "
-                "citar la red; más rondas no los quitan."
-            )
-        else:
+        if not n:
             print(
                 "   El MDE está REPARADO, ya no es el interpolado: cita este informe "
                 "junto a sus cifras."
             )
+    # FUERA de `geo.MOSTRAR`: es un defecto, no un reporte
+    if n:
+        print(
+            f"Aviso rellenar_sumideros: NO CONVERGE, quedan {n}: es estructura "
+            "del MDE, no milímetros.\n   Haz: revisa los que quedan antes de "
+            "citar la red; más rondas no los quitan."
+        )
     return Raster(z, vista), informe
 
 
@@ -764,32 +765,33 @@ def delimitar_cuenca(
     # y llamarla desde aqui añadiria una arista que sube al grafo de capas
     gdf = gpd.GeoDataFrame(geometry=[unary_union(piezas.geometry.values)], crs=grid.crs)
 
+    diagonal = res * math.sqrt(2)
+    cuenca_ha = mascara.sum() * res**2 / 10_000
+    zona_ha = None if de_zona is None else de_zona[1] * res**2 / 10_000
     if _mostrar():
-        diagonal = res * math.sqrt(2)
-        cuenca_ha = mascara.sum() * res**2 / 10_000
         if de_zona is not None:
-            acu_max, celdas_zona = de_zona
-            zona_ha = celdas_zona * res**2 / 10_000
             print(
                 f"delimitar_cuenca: desagüe MEDIDO en la zona ({zona_ha:.2f} ha), "
-                f"celda de mayor acumulación ({acu_max:,.0f} celdas)"
+                f"celda de mayor acumulación ({de_zona[0]:,.0f} celdas)"
             )
-            # La senal del techo de las dos salidas, sobre la SALIDA y con cifra.
-            if cuenca_ha < 0.5 * zona_ha:
-                print(
-                    f"Aviso delimitar_cuenca: la cuenca ({cuenca_ha:.2f} ha) es menos "
-                    f"de la mitad de la zona ({zona_ha:.2f} ha): la zona drena por "
-                    "más de un sitio.\n   Haz: `microcuencas` para el resto."
-                )
         print(
             f"delimitar_cuenca: {cuenca_ha:.2f} ha | "
             f"desagüe movido {movido:.1f} m al cauce"
         )
-        if movido > diagonal:
-            print(
-                f"   El punto NO caía sobre cauce (más de {diagonal:.1f} m, una "
-                "diagonal de celda).\n   Haz: revisa la coordenada o baja el umbral."
-            )
+    # Los avisos FUERA de `geo.MOSTRAR`: son defectos de la salida, no reporte.
+    # La senal del techo de las dos salidas, sobre la SALIDA y con cifra.
+    if zona_ha is not None and cuenca_ha < 0.5 * zona_ha:
+        print(
+            f"Aviso delimitar_cuenca: la cuenca ({cuenca_ha:.2f} ha) es menos "
+            f"de la mitad de la zona ({zona_ha:.2f} ha): la zona drena por "
+            "más de un sitio.\n   Haz: `microcuencas` para el resto."
+        )
+    if movido > diagonal:
+        print(
+            f"Aviso delimitar_cuenca: el punto NO caía sobre cauce (más de "
+            f"{diagonal:.1f} m, una diagonal de celda).\n   Haz: revisa la "
+            "coordenada o baja el umbral."
+        )
     return gdf
 
 
@@ -956,11 +958,11 @@ def microcuencas(
     atributos = atributos.set_index("ID_MICRO").loc[unidas.index].reset_index()
     gdf = gpd.GeoDataFrame(atributos, geometry=unidas.to_numpy(), crs=grid.crs)
 
+    res = abs(tf.a)
+    celda_ha = res**2 / 10_000
+    cuentas = np.bincount(etiquetas, minlength=desagues.size)
+    zona_ha = int(mascara.sum()) * celda_ha
     if _mostrar():
-        res = abs(tf.a)
-        celda_ha = res**2 / 10_000
-        cuentas = np.bincount(etiquetas, minlength=desagues.size)
-        zona_ha = int(mascara.sum()) * celda_ha
         # La MASCARA, no "la zona": el cierre exacto es contra las celdas
         # rasterizadas, y el poligono que entro mide otra cosa: quien compruebe la
         # SALIDA contra su poligono (`comprobar_particion`) vera ese residuo. La
@@ -988,15 +990,15 @@ def microcuencas(
                 f"{ha_cauce:.2f} ha ({100 * ha_cauce / zona_ha:.1f} %); "
                 f"el resto sale de ladera"
             )
-        sumideros = es_sumidero
-        if sumideros.any():
-            ha_muerta = cuentas[sumideros].sum() * celda_ha
-            print(
-                f"Aviso microcuencas: {int(sumideros.sum())} 'desagüe(s)' NO salen de la "
-                f"zona: {ha_muerta:.2f} ha ({100 * ha_muerta / zona_ha:.1f} %) no "
-                "drenan a ningún sitio.\n   Es el defecto del aviso de "
-                "`acumulacion_flujo`, contado por microcuenca: arréglalo ahí."
-            )
+    # FUERA de `geo.MOSTRAR`: es un defecto, no un reporte
+    if es_sumidero.any():
+        ha_muerta = cuentas[es_sumidero].sum() * celda_ha
+        print(
+            f"Aviso microcuencas: {int(es_sumidero.sum())} 'desagüe(s)' NO salen de la "
+            f"zona: {ha_muerta:.2f} ha ({100 * ha_muerta / zona_ha:.1f} %) no "
+            "drenan a ningún sitio.\n   Es el defecto del aviso de "
+            "`acumulacion_flujo`, contado por microcuenca: arréglalo ahí."
+        )
     return gdf
 
 

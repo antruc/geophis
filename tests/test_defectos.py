@@ -808,3 +808,17 @@ def test_reclasificar_rangos_avisa_de_los_valores_en_un_hueco(capsys):
     assert "1 celda(s) con valor quedan sin rango" in capsys.readouterr().out
     geo.reclasificar_rangos(arr, [("a", 0, 15), ("b", 15, 30)])
     assert "Aviso" not in capsys.readouterr().out  # el NaN no cuenta
+
+
+def test_linea_a_poligono_respeta_geometria_nula():
+    linea = LineString([(0, 0), (10, 0), (10, 10), (0, 0)])
+    salida = geo.linea_a_poligono(gpd.GeoDataFrame(geometry=[linea, None], crs=UTM))
+    assert salida.geometry.iloc[0].geom_type == "Polygon"
+    assert salida.geometry.iloc[1] is None
+
+
+def test_subdividir_sin_campo_area_lo_llena_entero():
+    chico, grande = box(0, 0, 100, 100), box(1000, 0, 1400, 100)  # 1 ha y 4 ha
+    salida = geo.subdividir_por_area(gpd.GeoDataFrame(geometry=[chico, grande], crs=UTM), 2)
+    assert salida["superficie_ha"].notna().all()
+    assert salida["superficie_ha"].sum() == pytest.approx(5.0)

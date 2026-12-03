@@ -179,3 +179,13 @@ def test_la_receta_antes_despues_documentada_corre(tmp_path):
     assert info["paneles"][0]["estirado"] == info["paneles"][1]["estirado"]
     vmin, vmax = info["paneles"][2]["estirado"]
     assert vmin == pytest.approx(-vmax)
+
+
+@pytest.mark.parametrize("paleta", ["gris", "divergente"])
+def test_panel_constante_no_divide_entre_cero(paleta):
+    z = np.zeros((5, 5))
+    p = geo.panel_continuo(z, TF, UTM, "plano", paleta=paleta, unidad="u")
+    vmin, vmax = lam._rango(p["datos"], paleta)
+    assert vmin < vmax
+    with np.errstate(all="raise"):
+        lam._colorear(p, p["datos"], (vmin, vmax))

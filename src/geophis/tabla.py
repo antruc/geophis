@@ -20,7 +20,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_csv, _leer_xlsx
+from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_tabla
 from ._rutas import _exigir_archivo, _traducir_errores
 from .proyeccion import _a_crs, _exigir_crs, _exigir_destino, _exigir_proyectado
 from ._salida import _callado, _mostrar
@@ -253,15 +253,12 @@ def unir_campo(
     if isinstance(tabla, (str, PathLike)):
         _exigir_archivo(tabla)
         ext = os.path.splitext(str(tabla))[1].lower()
-        if ext == ".xlsx":
-            tabla = _leer_xlsx(tabla)
-        elif ext == ".csv":
-            tabla = _leer_csv(tabla)
-        else:
+        if ext not in (".csv", ".xlsx"):
             raise ValueError(
                 f"extensión '{ext}' no soportada para una tabla; usa .csv o .xlsx "
                 "(un .xls se pasa a .xlsx con 'Guardar como' en Excel)"
             )
+        tabla = _leer_tabla(tabla)
 
     izq, der = (clave, clave) if isinstance(clave, str) else clave
     if izq not in gdf.columns:

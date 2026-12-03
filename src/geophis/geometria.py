@@ -629,7 +629,9 @@ def linea_a_poligono(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             else list(g.coords)
         )
 
-    def _poligono(g: BaseGeometry) -> Polygon:
+    def _poligono(g: BaseGeometry | None) -> Polygon | None:
+        if g is None:
+            return None  # sin geometria sigue sin geometria
         if g.geom_type == "MultiLineString" and len(g.geoms) > 1:
             print(
                 f"Aviso linea_a_poligono: línea de {len(g.geoms)} tramos, solo se "
@@ -2389,7 +2391,11 @@ def subdividir_por_area(
     salida = gdf.iloc[origen].reset_index(drop=True)
     salida[col_geom] = gpd.GeoSeries(piezas, index=salida.index, crs=gdf.crs)
     nuevas = ~np.isnan(np.asarray(areas, dtype=float))
-    if nuevas.any():
+    if campo_area not in salida.columns:
+        # sin el campo se crea ENTERO: solo en las partes nuevas quedaria NaN en
+        # las filas que no se partieron, una columna a medias que suma mal
+        salida[campo_area] = (salida.geometry.area / 10000).round(_DECIMALES_AREA)
+    elif nuevas.any():
         salida.loc[nuevas, campo_area] = np.asarray(areas)[nuevas]
     # cubre los dos atajos de `_bisectar`: el tope de niveles y el corte fallido
     grandes = sum(p.area / 10000 > area_max_ha for p in piezas)

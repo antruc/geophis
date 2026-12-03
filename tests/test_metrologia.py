@@ -226,3 +226,14 @@ def test_resolucion_regla_lambda_nan_se_ignora():
         20, 2500, [("0-100", 0, 100)], lambda_m=float("nan")
     )
     assert "antialias" not in techos
+
+
+def test_resolucion_h_no_baja_del_piso_al_redondear_el_techo():
+    """Techo 9.5 redondea a 5, bajo el piso 9: no puede salir factible ahi."""
+    from geophis.metrologia import _resolucion_h
+
+    h, factible = _resolucion_h({"trazado": 9.5, "antialias": 9.0})
+    assert factible and 9.0 <= h <= 9.5
+    # con hueco en la escalera, el piso redondeado hacia arriba
+    h, factible = _resolucion_h({"trazado": 12.0, "antialias": 9.0})
+    assert factible and h == 10.0

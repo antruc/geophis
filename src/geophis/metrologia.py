@@ -313,7 +313,14 @@ def _resolucion_h(techos: dict[str, float]) -> tuple[float, bool]:
     techo = solo_techos[nombre]
     piso = techos.get("antialias")
     if piso is None or piso <= techo:
-        return _redondear_limpio(techo, "abajo"), True
+        h = _redondear_limpio(techo, "abajo")
+        if piso is not None and h < piso:
+            # la escalera es rala: el techo redondeado puede caer bajo el piso
+            # (techo 9.5 -> 5 con piso 9). Factible es que haya un `h` entre
+            # los dos, y ese `h` tiene que estar entre los dos.
+            arriba = _redondear_limpio(piso, "arriba")
+            h = arriba if arriba <= techo else techo
+        return h, True
     h = _redondear_limpio(piso, "arriba")
     print(
         f"Aviso resolucion_regla: INFACTIBLE. Piso antialias {piso:.1f} m > techo {techo:.1f} m "
