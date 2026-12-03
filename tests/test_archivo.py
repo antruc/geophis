@@ -71,8 +71,9 @@ def test_guardar_shp_traduce_aviso_a_espanol(tmp_path, gdf, cuadrado, capsys):
     assert "Column names longer" not in out
 
 
-def test_guardar_shp_borra_indices_y_prj_viejos(tmp_path, gdf, cuadrado):
-    # sobrescribir no deja índices de ArcGIS/QGIS ni el .prj de la capa anterior
+def test_guardar_shp_borra_indices_y_prj_viejos(tmp_path, gdf, cuadrado, capsys):
+    # sobrescribir no deja índices de ArcGIS/QGIS ni el .prj de la capa anterior.
+    # Sin CRS a propósito: así un .prj que quede solo puede ser el viejo.
     viejos = [
         "capa.qix",
         "capa.SBN",
@@ -87,6 +88,8 @@ def test_guardar_shp_borra_indices_y_prj_viejos(tmp_path, gdf, cuadrado):
     geo.guardar(gdf(cuadrado(), crs=None), str(tmp_path / "capa.shp"))
     quedan = {p.name for p in tmp_path.iterdir()}
     assert quedan == {"capa.shp", "capa.shx", "capa.dbf", "capa.cpg", *ajenos}
+    # el aviso de GDAL sale en español y en columna 0, no como UserWarning
+    assert "Aviso GDAL: la capa no tiene CRS" in capsys.readouterr().out
 
 
 def test_cargar_ruta_inexistente_falla():

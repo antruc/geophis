@@ -112,6 +112,7 @@ _AVISOS_ES = {
     # GEOS no pone dos puntos: "{}" recibe lo que sigue a la clave (las coordenadas)
     "Self-intersection at or near point": "una geometría se cruza a sí misma cerca del punto {}",
     "More than one layer found": "el archivo tiene varias capas; se leyó la predeterminada (usa capa= para elegir otra)",
+    "'crs' was not provided": "la capa no tiene CRS: el archivo sale sin proyección y otros programas no sabrán dónde ubicarla",
 }
 
 
