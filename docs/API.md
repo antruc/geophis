@@ -1,6 +1,6 @@
 # geophis: índice de la API pública
 
-**Versión:** 1.8.0 | todas las funciones de `__all__`
+**Versión:** 1.8.1 | todas las funciones de `__all__`
 
 Índice para buscar por nombre. Cada fila es una línea y el enlace lleva a la entrada completa en `GEOPHIS.md`, donde están la firma, lo que devuelve y la trampa que la rodea. **Este archivo no documenta: apunta.** Si algo de aquí contradice a `GEOPHIS.md`, manda `GEOPHIS.md`.
 
@@ -71,8 +71,8 @@ import geophis as geo
 | [`repartir_por_cercania`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Dos capas que se solapan sin jerarquía entre sí (asignación euclidiana: cada pedazo a la más cercana) |
 | [`fusionar`](../src/geophis/GEOPHIS.md#geometriapy-vector) | *Fusionar* (Merge): concatena lista de capas (CRS de la primera) |
 | [`puntos_a_linea`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Puntos→línea en orden de filas; `campo` = una línea por grupo. ≥2 puntos |
-| [`puntos_a_poligono`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Puntos→polígono: `forma="orden"` (avisa del moño), `"convexa"` o `"concava"` (una pieza, todos los puntos dentro; `lado_max` en m). ≥3 puntos |
-| [`linea_a_poligono`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Cierra cada línea en polígono |
+| [`puntos_a_poligono`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Puntos→polígono: `forma="orden"` (avisa del moño), `"convexa"` o `"concava"` (una pieza, todos los puntos dentro; `lado_max` en m; en grados calcula en UTM). Falla con puntos en línea. ≥3 puntos |
+| [`linea_a_poligono`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Cierra cada línea en polígono; falla si alguna tiene < 3 vértices y dice cuántas |
 | [`poligono_a_linea`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Contorno de cada polígono como línea (huecos incluidos) |
 | [`crear_cuadro`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Bounding box ampliado `margen`; en grados solo con margen 0 |
 | [`cuadros_mde`](../src/geophis/GEOPHIS.md#geometriapy-vector) | `(cuadro_recorte, cuadro_salida)`, el par de extents que pide `interpolar_mde` (práctica de ANUDEM) |
