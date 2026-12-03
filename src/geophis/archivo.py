@@ -222,8 +222,11 @@ def cargar(
             capas = [str(n) for n in gpd.list_layers(ruta)["name"]]
         if capa not in capas:
             raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {capas}")
-    with _traducir_avisos(), _traducir_errores(ruta):
+    with _traducir_avisos(), _traducir_errores(ruta), _libkml_sin_campo_id():
         gdf = gpd.read_file(ruta, layer=capa, bbox=bbox)
+    # el id del Placemark ("ID_00000") no es dato; sin esto un `Id` de ESRI
+    # se leía como `Id2` porque chocaba con él
+    gdf = gdf.drop(columns=[_CAMPO_ID_LIBKML], errors="ignore")
     # Sin geometría (CSV sin columna WKT, .dbf suelto, tabla de un GPKG)
     # geopandas devuelve un DataFrame pelado y `.crs` reventaría en inglés.
     if not isinstance(gdf, gpd.GeoDataFrame):
@@ -722,8 +725,9 @@ def guardar(
     anchos : dict, solo .shp
         Ancho fijo por campo: `{"CLASE": 50}` para texto o entero,
         `{"SUP": (12, 4)}` para decimal (ancho total con el punto, y
-        decimales). Sin él GDAL pone texto 80, entero 18 y decimal 24.15. Los
-        campos que no se nombran quedan así. **Falla si un valor no cabe**, en
+        decimales). Sin él, texto 80 y entero 18 (GDAL), y cada decimal
+        ancho 19 con los decimales que traen sus datos (2 tras
+        `calcular_superficie`). Los campos que no se nombran quedan así. **Falla si un valor no cabe**, en
         vez de cortar el texto o escribir asteriscos, y avisa si los decimales
         pedidos redondean algún valor. Comprueba el resultado con
         `listar_campos("capa.shp")`.
@@ -759,8 +763,10 @@ def guardar(
     carpeta = os.path.dirname(os.path.abspath(ruta))
     os.makedirs(carpeta, exist_ok=True)
 
+    pedidos = anchos
     if ext == ".shp":
         _avisar_texto_largo(gdf)
+        anchos = {**_decimales_dbf(gdf), **(anchos or {})}  # lo pedido manda
     if anchos:
         posiciones = _validar_anchos(gdf, anchos, ext)
         gdf = _sanear_campos(gdf, "SHP")  # después: `anchos` usa los nombres de antes
@@ -774,7 +780,8 @@ def guardar(
             for nombre in os.listdir(tmp):
                 shutil.move(os.path.join(tmp, nombre), os.path.join(carpeta, nombre))
         if _mostrar():
-            print(f"guardar: '{ruta}' {len(gdf)} entidades, anchos {anchos}")
+            extra = f", anchos {pedidos}" if pedidos else ""
+            print(f"guardar: '{ruta}' {len(gdf)} entidades{extra}")
         return ruta
 
     if ext in _DRIVERS_GEO:
@@ -800,15 +807,21 @@ def guardar(
             _avisar_limites_gps(gdf, gpx_como)
         elif ext in (".kml", ".kmz"):
             _exigir_validas_kml(gdf)
-            gdf = _con_nombre(gdf, ruta)  # LIBKML pasa `name` a <name>
+            gdf = _enteros_a_int32(_con_nombre(gdf, ruta))  # LIBKML: `name` -> <name>
+            # Document > Folder > Placemark, como Google Earth y ArcGIS; sin
+            # FOLDER, LIBKML anida un Document por capa dentro de otro
+            base = os.path.splitext(os.path.basename(str(ruta)))[0]
+            opciones = {"FOLDER": "YES", "NAME": base}
         else:
-            # RFC 7946: sin miembro `crs` (siempre 4326) y anillos antihorarios
-            opciones = {"RFC7946": "YES"}
-        if ext == ".kmz":
-            _escribir_kmz(gdf, ruta)
-        else:
-            with _traducir_avisos(), _traducir_errores(ruta):
-                gdf.to_file(ruta, driver=_DRIVERS_GEO[ext], **opciones)
+            # RFC 7946: sin miembro `crs` (siempre 4326) y anillos antihorarios.
+            # 15 cifras: con 17 (GDAL) 59.0160510337 sale 59.016051033700002
+            opciones = {"RFC7946": "YES", "SIGNIFICANT_FIGURES": 15}
+        with _libkml_sin_campo_id():
+            if ext == ".kmz":
+                _escribir_kmz(gdf, ruta, opciones)
+            else:
+                with _traducir_avisos(), _traducir_errores(ruta):
+                    gdf.to_file(ruta, driver=_DRIVERS_GEO[ext], **opciones)
     else:
         if ext == ".dxf":
             gdf = _a_esquema_dxf(gdf, ruta)
@@ -902,7 +915,78 @@ def _exigir_validas_kml(gdf: gpd.GeoDataFrame) -> None:
         )
 
 
-def _escribir_kmz(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> None:
+def _decimales_dbf(gdf: gpd.GeoDataFrame) -> dict[str, tuple[int, int]]:
+    """`{campo: (ancho, decimales)}` para cada columna decimal, según sus datos.
+
+    GDAL pone 24.15 a todo decimal y ArcGIS muestra 59.06 como
+    59.060000000000002. Aquí lleva los decimales que traen los datos, mínimo
+    2 (los de `calcular_superficie`; con `decimales=4`, 4), y ancho 19, el
+    Double de ArcGIS, o más si un valor no cabe. Nunca redondea: usa la
+    cifra más corta que da el mismo número. Para 0 decimales:
+    `cambiar_tipo(capa, campo, "entero")`.
+
+    ponytail: con columnas decimales el .dbf se reescribe registro a registro
+    en Python; en capas de cientos de miles de filas tarda segundos.
+    """
+    salida = {}
+    for col in gdf.columns:
+        if col == gdf.geometry.name or not pd.api.types.is_float_dtype(gdf[col]):
+            continue
+        valores = gdf[col].dropna().astype(float)
+        if valores.empty or not np.isfinite(valores).all():
+            continue  # vacía o con inf: se queda como la escribe GDAL
+        textos = [repr(v) for v in valores]
+        # mínimo 2, el default de calcular_superficie: 1 ha sale 1.00, no 1
+        d = min(
+            15,
+            max(
+                2, *(15 if "e" in t else len(t.split(".")[1].rstrip("0")) for t in textos)
+            ),
+        )
+        a = max(19, max(len(f"{v:.{d}f}") for v in valores))
+        if a <= 254:
+            salida[col] = (a, d)
+    return salida
+
+
+def _enteros_a_int32(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Enteros de 64 bits que caben en 32, a 32: KML solo tiene `int` de 32.
+
+    Sin esto LIBKML declara un OBJECTID de pandas (int64) como `string`.
+    """
+    gdf = gdf.copy()
+    for col in gdf.columns:
+        s = gdf[col]
+        if col == gdf.geometry.name or not pd.api.types.is_integer_dtype(s):
+            continue
+        if s.dropna().between(-(2**31), 2**31 - 1).all():
+            gdf[col] = s.astype("Int32" if s.isna().any() else "int32")
+    return gdf
+
+
+_CAMPO_ID_LIBKML = "__geophis_sin_id__"
+
+
+@contextmanager
+def _libkml_sin_campo_id() -> Iterator[None]:
+    """LIBKML toma el campo `id` (sin mayúsculas) para el id del Placemark.
+
+    Al escribir, un `Id` de ESRI se quedaba fuera del <Schema> y dentro de
+    <SimpleData>: un KML que contradice su propio esquema. Al leer, salía
+    como `Id2`. Con otro nombre, `Id` es un campo más.
+    """
+    import pyogrio
+
+    pyogrio.set_gdal_config_options({"LIBKML_ID_FIELD": _CAMPO_ID_LIBKML})
+    try:
+        yield
+    finally:
+        pyogrio.set_gdal_config_options({"LIBKML_ID_FIELD": None})
+
+
+def _escribir_kmz(
+    gdf: gpd.GeoDataFrame, ruta: str | PathLike[str], opciones: dict[str, Any]
+) -> None:
     """KMZ con todo en un solo `doc.kml`.
 
     LIBKML deja en `doc.kml` solo un NetworkLink a `layers/<capa>.kml`. Google
@@ -912,7 +996,7 @@ def _escribir_kmz(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         kml = os.path.join(tmp, os.path.splitext(os.path.basename(str(ruta)))[0] + ".kml")
         with _traducir_avisos(), _traducir_errores(ruta):
-            gdf.to_file(kml, driver="LIBKML")
+            gdf.to_file(kml, driver="LIBKML", **opciones)
         with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(kml, "doc.kml")
 

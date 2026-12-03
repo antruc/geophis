@@ -99,3 +99,38 @@ def test_convertir_gpx_solo_punto(tmp_path, gdf):
     geo.convertir(gpx, shp)
     r = geo.cargar(shp)
     assert len(r) == 1 and r.geom_type.iloc[0] == "Point"
+
+
+def test_esquemas_habituales_shp_kml_geojson(tmp_path):
+    """Cada formato con el esquema que escriben ArcGIS, Google Earth y el RFC."""
+    from shapely.geometry import box
+
+    capa = gpd.GeoDataFrame(
+        {"Id": [7, 8], "SUPERFICIE": [59.0160510337, 45.4594056003]},
+        geometry=[box(300000, 2600000, 300100, 2600100)] * 2,
+        crs=32613,
+    )
+    capa = geo.calcular_superficie(capa, "SUP")  # 2 decimales
+    capa = geo.calcular_longitud(capa, "PERIM", decimales=3)
+
+    # SHP: decimales de los datos y ancho 19 (Double de ArcGIS), no 24.15
+    geo.guardar(capa, tmp_path / "p.shp")
+    t = geo.listar_campos(tmp_path / "p.shp").set_index("campo")
+    assert t.loc["SUP", ["ancho", "decimales"]].tolist() == [19, 2]
+    assert t.loc["PERIM", ["ancho", "decimales"]].tolist() == [19, 2]  # 400.0
+    geo.guardar(geo.calcular_campo(capa, "PERIM", "PERIM + 0.125"), tmp_path / "q.shp")
+    q = geo.listar_campos(tmp_path / "q.shp").set_index("campo")
+    assert q.loc["PERIM", "decimales"] == 3
+    assert t.loc["SUPERFICIE", "decimales"] == 10
+    assert geo.cargar(tmp_path / "p.shp")["SUP"].tolist() == [1.0, 1.0]
+
+    # KML: Document > Folder, enteros `int` e `Id` dentro del <Schema>
+    geo.guardar(capa, tmp_path / "p.kml")
+    texto = open(tmp_path / "p.kml", encoding="utf-8").read()
+    assert "<Folder" in texto and texto.count("<Document") == 1
+    assert '<SimpleField name="Id" type="int"/>' in texto
+    assert geo.cargar(tmp_path / "p.kml")["Id"].tolist() == [7, 8]  # no `Id2`
+
+    # GeoJSON: sin ruido de coma flotante (17 cifras daban ...700002)
+    geo.guardar(capa, tmp_path / "p.geojson")
+    assert '"SUPERFICIE": 59.0160510337,' in open(tmp_path / "p.geojson").read()
