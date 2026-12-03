@@ -804,7 +804,6 @@ def guardar(
     if len(gdf) == 0:
         print(f"Aviso guardar: capa vacía en '{ruta}'")
     _avisar_medida_obsoleta(gdf, "guardar")
-    _avisar_constantes(gdf)
     carpeta = os.path.dirname(os.path.abspath(ruta))
     os.makedirs(carpeta, exist_ok=True)
 
@@ -1319,33 +1318,6 @@ def _redondear_grados(gdf: gpd.GeoDataFrame, decimales: int | None) -> gpd.GeoDa
         cm = float(np.hypot(dx, d["y"] * 111_320).max() * 100)
         print(f"guardar: coordenadas a {n} decimales (desplazamiento máximo {cm:.1f} cm)")
     return gdf
-
-
-def _avisar_constantes(gdf: gpd.GeoDataFrame) -> None:
-    """Avisa de columnas con el mismo valor (o nulo) en todas las filas.
-
-    No las quita: una constante puede ser dato (`PREDIO = "CUYUTLAN"`). Las de
-    capas de ESRI (`OBJECTID = 0`, `Shape_Area = 0.0`) viajan en silencio y
-    parecen medidas. Con una fila no avisa: ahí todo es constante.
-    """
-    if len(gdf) < 2:
-        return
-    fijas = []
-    for col in gdf.columns:
-        if col == gdf.geometry.name:
-            continue
-        try:
-            if gdf[col].nunique(dropna=False) == 1:
-                v = gdf[col].iloc[0]
-                fijas.append(f"{col}={'nulo' if pd.isna(v) else v}")
-        except TypeError:  # listas o dicts en la celda: no se comparan
-            continue
-    if fijas:
-        print(
-            f"Aviso guardar: {len(fijas)} columna(s) con el mismo valor en todas "
-            f"las filas: {', '.join(fijas)}.\n"
-            "   Haz: conservar_campos o eliminar_campos antes de guardar si no son dato."
-        )
 
 
 def _poligono_a_borde(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:

@@ -296,7 +296,7 @@ Se revisó cada formato que escribe `guardar` contra el estándar y contra lo qu
 - **`<name>` en cada elemento de GPX y KML.** Sin él, la lista del GPS o de Google Earth sale en blanco, y hay apps que no importan un track sin nombre. Sale de NOMBRE, CLAVE o ID si son únicos (el `Id = 0` de ESRI no distingue nada) o del nombre del archivo.
 - **Nombres de campo que el formato no admite, renombrados con aviso.** Es la excepción a "no se renombra" de arriba, y por la gravedad: `<ogr:SUP (ha)>` no es XML, y ese GPX no abría en NINGÚN programa; ArcGIS rechaza espacios y paréntesis en un .shp. Se pasa a ASCII porque qué acepta cada GPS fuera de él no está documentado.
 - **Coordenadas a 6 decimales en GPX, KML y GeoJSON** (~10 cm). GDAL escribía 15: nanómetros que nadie midió, el archivo un 50 % más pesado. En el GPX de Cuyutlán los 94 vértices quedaron idénticos a los de Global Mapper.
-- **Avisos, sin quitar nada:** columnas constantes o nulas en todas las filas (los ceros de ESRI parecen medidas), texto de más de 254 bytes en .shp, y tracks de más de 10 000 puntos, rutas de más de 200 o más de 500 waypoints (límites de importación de Garmin).
+- **Avisos, sin quitar nada:** texto de más de 254 bytes en .shp, y tracks de más de 10 000 puntos, rutas de más de 200 o más de 500 waypoints (límites de importación de Garmin).
 
 ## 8. Rutas
 

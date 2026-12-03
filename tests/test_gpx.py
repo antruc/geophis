@@ -165,15 +165,6 @@ def test_decimales_fuera_de_formato_geografico_falla(tmp_path):
     assert not (tmp_path / "p.shp").exists()
 
 
-def test_columna_constante_avisa_y_se_escribe(tmp_path, capsys):
-    capa = _poligono_utm(PREDIO=["CUYUTLAN", "CUYUTLAN"], CLAVE=["A", "B"])
-    geo.guardar(capa, tmp_path / "p.gpkg")
-    salida = capsys.readouterr().out
-    assert "1 columna(s) con el mismo valor" in salida and "PREDIO=CUYUTLAN" in salida
-    assert "CLAVE" not in salida.split("valor en todas las filas")[1].split("\n")[0]
-    assert "PREDIO" in geo.cargar(tmp_path / "p.gpkg").columns
-
-
 def test_shape_area_esri(tmp_path, capsys):
     capa = _poligono_utm(Shape_Area=[10000.0])  # m2, cuadra
     geo.guardar(capa, tmp_path / "a.gpkg")
