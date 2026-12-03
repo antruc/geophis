@@ -701,6 +701,30 @@ def _validar_anchos(
     return salida
 
 
+# Lo que acompaña a un .shp: lo que escribe GDAL y los índices y metadatos de
+# ArcGIS (.sbn, .fix, .atx...) y QGIS (.qix, .qmd). Viejos describen la capa
+# anterior: con un .sbn desfasado ArcGIS oculta entidades, y un .prj viejo
+# daría CRS a una capa que no lo tiene. Fuera el *.sr.lock: es ArcGIS abierto.
+_AUXILIARES_SHP = {
+    ".shp", ".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".fbn",
+    ".fbx", ".fix", ".atx", ".ain", ".aih", ".idm", ".ind", ".ixs", ".mxs",
+    ".qmd", ".shp.xml",
+}
+
+
+def _borrar_shp(carpeta: str, base: str) -> None:
+    """Borra el shapefile `base` y sus auxiliares en `carpeta` (ignora mayúsculas)."""
+    prefijo = base.lower() + "."
+    for nombre in os.listdir(carpeta):
+        n = nombre.lower()
+        if not n.startswith(prefijo):
+            continue
+        resto = n[len(base) :]
+        # .atx de ArcGIS va por campo: capa.CAMPO.atx
+        if resto in _AUXILIARES_SHP or (resto.endswith(".atx") and resto.count(".") == 2):
+            os.remove(os.path.join(carpeta, nombre))
+
+
 def guardar(
     gdf: gpd.GeoDataFrame,
     ruta: str | PathLike[str],
@@ -770,8 +794,8 @@ def guardar(
     if ext == ".shp":
         _avisar_texto_largo(gdf)
         anchos = {**_decimales_dbf(gdf), **(anchos or {})}  # lo pedido manda
-    if anchos:
-        posiciones = _validar_anchos(gdf, anchos, ext)
+    if ext == ".shp" or anchos:
+        posiciones = _validar_anchos(gdf, anchos or {}, ext)
         gdf = _sanear_campos(gdf, "SHP")  # después: `anchos` usa los nombres de antes
         # se escribe aparte y se mueve al final: si un valor no cabe, la ruta
         # no queda con un .shp a medias ni con los anchos por defecto
@@ -779,7 +803,9 @@ def guardar(
             base = os.path.splitext(os.path.basename(str(ruta)))[0]
             with _traducir_avisos(), _traducir_errores(ruta):
                 gdf.to_file(os.path.join(tmp, base + ".shp"))
-            _fijar_anchos_dbf(os.path.join(tmp, base + ".dbf"), posiciones)
+            if posiciones:
+                _fijar_anchos_dbf(os.path.join(tmp, base + ".dbf"), posiciones)
+            _borrar_shp(carpeta, base)
             for nombre in os.listdir(tmp):
                 shutil.move(os.path.join(tmp, nombre), os.path.join(carpeta, nombre))
         if _mostrar():
@@ -828,8 +854,6 @@ def guardar(
     else:
         if ext == ".dxf":
             gdf = _a_esquema_dxf(gdf, ruta)
-        if ext == ".shp":
-            gdf = _sanear_campos(gdf, "SHP")
         with _traducir_avisos(), _traducir_errores(ruta):
             gdf.to_file(ruta)
 
