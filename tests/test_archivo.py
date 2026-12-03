@@ -301,6 +301,31 @@ def test_leer_cabecera_vectoriales(tmp_path):
     pol.iloc[:0].to_file(vacia)
     assert geo.leer_cabecera(vacia)["tipos"] is None
 
+    # tabla sin geometría en un gpkg: read_dataframe da un DataFrame sin geom_type
+    from pyogrio import write_dataframe
+
+    write_dataframe(__import__("pandas").DataFrame({"a": [1, 2]}), gpkg, layer="tabla")
+    c = geo.leer_cabecera(gpkg, capa="tabla")
+    assert c["tipos"] is None and c["n"] == 2
+
+
+def test_exportar_tabla_xlsx_columna_toda_nula(tmp_path):
+    """Las capas de ESRI traen columnas vacías: int(NaN) tumbaba el .xlsx."""
+    import pandas as pd
+
+    t = pd.DataFrame({"a": [1, 2], "vacia": [None, None]})
+    assert geo.exportar_tabla(t, tmp_path / "t.xlsx")
+
+
+def test_traducir_aviso_autointerseccion(capsys):
+    import warnings
+
+    from geophis.archivo import _traducir_avisos
+
+    with _traducir_avisos():
+        warnings.warn("Self-intersection at or near point -104.74 20.32", RuntimeWarning)
+    assert "se cruza a sí misma cerca del punto -104.74 20.32" in capsys.readouterr().out
+
 
 def test_leer_cabecera_tablas(tmp_path):
     csv = tmp_path / "p.csv"

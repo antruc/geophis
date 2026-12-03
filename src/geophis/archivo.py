@@ -108,6 +108,8 @@ _AVISOS_ES = {
     "Normalized/laundered field name": "el formato renombró un campo para ajustarlo a su esquema",
     # "" = se calla: `guardar` ya avisó antes de escribir, con campo y cifra
     "has been truncated to 254 characters": "",
+    # GEOS no pone dos puntos: "{}" recibe lo que sigue a la clave (las coordenadas)
+    "Self-intersection at or near point": "una geometría se cruza a sí misma cerca del punto {}",
     "More than one layer found": "el archivo tiene varias capas; se leyó la predeterminada (usa capa= para elegir otra)",
 }
 
@@ -142,10 +144,14 @@ def _traducir_avisos() -> Iterator[None]:
     finally:
         for a in capturados:
             texto = str(a.message)
-            es = next((v for k, v in _AVISOS_ES.items() if k in texto), None)
+            k, es = next(
+                ((k, v) for k, v in _AVISOS_ES.items() if k in texto), (None, None)
+            )
             if es == "":
                 continue
-            if es:
+            if es and "{}" in es:
+                print(f"Aviso GDAL: {es.format(texto.split(k, 1)[1].strip())}")
+            elif es:
                 # GDAL pone el dato detrás de los dos puntos; los avisos que no
                 # llevan ninguno (el de los 10 caracteres) no pierden nada.
                 detalle = texto.split(":", 1)[1].strip() if ":" in texto else ""
@@ -900,7 +906,9 @@ def _escribir_xlsx(tabla: pd.DataFrame, ruta: str | PathLike[str], hoja: str) ->
                     celda.number_format = formato
                 largo = len(formato)
             else:
-                largo = serie.astype(str).str.len().max() if len(serie) else 0
+                # columna toda nula: max() da NaN y int(NaN) revienta
+                largo = serie.dropna().astype(str).str.len().max()
+                largo = 0 if pd.isna(largo) else largo
             # ponytail: tope de 60 para que un campo de notas no tape la hoja
             ancho = min(max(len(str(col)), int(largo)) + 2, 60)
             ws.column_dimensions[get_column_letter(i)].width = ancho
@@ -1598,9 +1606,10 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     with _traducir_avisos(), _traducir_errores(ruta):
         info = read_info(ruta, layer=capa, force_feature_count=True)
         n = int(info["features"])
-        declarado = info["geometry_type"] or ""
-        tipos = {f for f in ("Point", "LineString", "Polygon") if f in declarado}
-        if not tipos and n:  # KML o capa mixta: el driver no lo declara
+        # None = tabla sin columna de geometría; KML o capa mixta dicen "Unknown"
+        declarado = info["geometry_type"]
+        tipos = {f for f in ("Point", "LineString", "Polygon") if f in (declarado or "")}
+        if not tipos and n and declarado is not None:  # el driver no lo declara
             geoms = read_dataframe(ruta, layer=capa, columns=[])
             tipos = set(geoms.geom_type.dropna().str.replace("Multi", "", regex=False))
     crs = CRS.from_user_input(info["crs"]) if info["crs"] else None
