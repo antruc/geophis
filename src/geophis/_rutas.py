@@ -12,6 +12,7 @@ from os import PathLike
 from typing import Any
 
 import geopandas as gpd
+from pyogrio.errors import DataLayerError  # ya viene con geopandas
 
 
 # Errores de GDAL (pyogrio y rasterio, en inglés): fragmento -> (tipo, texto ES).
@@ -56,6 +57,9 @@ def _traducir_errores(ruta: Any) -> Iterator[None]:
         for clave, (tipo, es) in _ERRORES_ES.items():
             if clave in texto:
                 raise tipo(es.format(ruta=ruta)) from e
+        # uno desconocido de pyogrio sale en español; el detalle de GDAL al final
+        if isinstance(e, DataLayerError):  # FeatureError hereda de esta
+            raise ValueError(f"GDAL no pudo con '{ruta}': {texto}") from e
         raise
 
 

@@ -835,6 +835,20 @@ def guardar(
         gdf = _redondear_grados(_a_geografico(gdf, ext), decimales)
         opciones = {}
         if ext == ".gpx":
+            # sin coordenada GDAL truena (punto nulo), escribe lat="nan" (punto
+            # vacío) o un <trk> vacío (línea nula); mismo criterio que limpiar_vacias
+            vacias = gdf.geometry.isna() | gdf.geometry.is_empty
+            if vacias.any():
+                print(
+                    f"Aviso guardar: {int(vacias.sum())} entidad(es) sin coordenada; "
+                    "GPX no las admite y se descartan"
+                )
+                gdf = gdf[~vacias]
+            if len(gdf) == 0:
+                raise ValueError(
+                    f"'{ruta}': no queda ninguna entidad con coordenada y GPX no "
+                    "guarda una capa vacía; guarda en .gpkg"
+                )
             # GPX reserva 'fid'; un SHP sin atributos trae esa columna y revienta.
             gdf = gdf.drop(columns=[c for c in gdf.columns if c.lower() == "fid"])
             gdf = _poligono_a_borde(gdf)

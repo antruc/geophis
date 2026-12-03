@@ -225,3 +225,44 @@ def test_gpx_avisa_limite_de_puntos_garmin(tmp_path, capsys):
     linea = LineString([(-104 + i * 1e-5, 20) for i in range(10_001)])
     geo.guardar(gpd.GeoDataFrame(geometry=[linea], crs=4326), tmp_path / "l.gpx")
     assert "1 track(s) con más de 10000 puntos" in capsys.readouterr().out
+
+
+def test_gpx_descarta_entidades_sin_coordenada(tmp_path, capsys):
+    """Un punto nulo tronaba en inglés; uno vacío salía lat="nan"; una línea nula, <trk> vacío."""
+    import geopandas as gpd
+    from shapely.geometry import LineString, Point
+
+    pts = gpd.GeoDataFrame(
+        geometry=[Point(500000, 2300000), None, Point(), Point(500100, 2300100)],
+        crs=32613,
+    )
+    ruta = geo.guardar(pts, tmp_path / "p.gpx")
+    assert "2 entidad(es) sin coordenada" in capsys.readouterr().out
+    assert len(gpd.read_file(ruta, layer="waypoints")) == 2
+    assert "nan" not in ruta.read_text(encoding="utf-8")
+
+    lin = gpd.GeoDataFrame(
+        geometry=[LineString([(500000, 2300000), (500100, 2300100)]), None], crs=32613
+    )
+    ruta = geo.guardar(lin, tmp_path / "l.gpx")
+    assert "1 entidad(es) sin coordenada" in capsys.readouterr().out
+    assert ruta.read_text(encoding="utf-8").count("<trk>") == 1
+
+
+def test_gpx_sin_ninguna_coordenada_falla_claro(tmp_path):
+    import geopandas as gpd
+
+    for geoms in ([None, None], []):
+        capa = gpd.GeoDataFrame(geometry=geoms, crs=32613)
+        with pytest.raises(ValueError, match="ninguna entidad con coordenada"):
+            geo.guardar(capa, tmp_path / "v.gpx")
+
+
+def test_error_de_capa_desconocido_sale_en_espanol():
+    from pyogrio.errors import FeatureError
+
+    from geophis._rutas import _traducir_errores
+
+    with pytest.raises(ValueError, match="GDAL no pudo con 'x.gpx': algo raro"):
+        with _traducir_errores("x.gpx"):
+            raise FeatureError("algo raro")
