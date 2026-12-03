@@ -331,7 +331,7 @@ Se revisó cada formato que escribe `guardar` contra el estándar y contra lo qu
 
 ### Carga diferida de lo ráster (1.7.2)
 
-`import geophis` cargaba rasterio, scipy, scikit-image, contourpy, pillow y threadpoolctl aunque el script solo tocara vectores. Eso cuesta unos 2 s y, en una app empaquetada, ~280 MB que no se podían quitar: `geometria`, que sí se necesita para vectores, los importaba en la cabecera. Lo destapó geophis-conversor, una app de escritorio que solo convierte vectores y cuyo instalador no bajaba de ~510 MB.
+`import geophis` cargaba rasterio, scipy, scikit-image, contourpy, pillow y threadpoolctl aunque el script solo tocara vectores. Eso cuesta unos 2 s y, en una app empaquetada, ~280 MB que no se podían quitar: `geometria`, que sí se necesita para vectores, los importaba en la cabecera. Lo destapó Nahual, una app de escritorio que solo convierte vectores y cuyo instalador no bajaba de ~510 MB.
 
 - **Qué se hizo.** `geometria` importa rasterio, scipy y `.raster` dentro de las funciones que los usan (`repartir_por_cercania`, `ruta_red`, `isocronas`). `__init__.py` importa al arrancar solo `archivo`, `tabla`, `proyeccion`, `geometria` y `metrologia`; el resto (`raster`, `hidrologia`, `satelite`, `zonas`, `lamina`, `barridos`, `parametros`) se carga la primera vez que se pide uno de sus nombres, con `__getattr__` de módulo (PEP 562). La API no cambia y las dependencias siguen siendo obligatorias.
 - **Qué cuesta.** La primera función ráster tarda 1.8 a 2.2 s más: es lo que antes se pagaba al importar. Cada función pública nueva de un módulo diferido se escribe dos veces: en `_DIFERIDAS` y en el bloque `TYPE_CHECKING`, que es el que ven el IDE y mypy. `test_carga_diferida.py` avisa si no coinciden.

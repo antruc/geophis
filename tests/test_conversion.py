@@ -187,3 +187,17 @@ def test_cargar_kml_quita_presentacion_y_saca_tabla_de_arcgis(tmp_path):
         encoding="utf-8",
     )
     assert "description" in geo.cargar(kml).columns
+
+
+def test_convertir_pasa_gpx_como_route(tmp_path, gdf):
+    shp = tmp_path / "linea.shp"
+    geo.guardar(gdf(_LINEA_UTM), shp)
+    geo.convertir(shp, tmp_path / "linea.gpx", gpx_como="route")
+    assert len(gpd.read_file(tmp_path / "linea.gpx", layer="routes")) >= 1
+
+
+def test_convertir_pasa_capa(tmp_path, gdf):
+    gpx = tmp_path / "t.gpx"
+    geo.guardar(gdf(_LINEA_UTM), gpx)  # escribe tracks
+    geo.convertir(gpx, tmp_path / "t.geojson", capa="tracks")
+    assert (tmp_path / "t.geojson").exists()

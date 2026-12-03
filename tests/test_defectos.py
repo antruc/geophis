@@ -201,26 +201,6 @@ def test_detectar_utm_sin_crs_falla_diciendo_que_falta_el_crs():
         geo.detectar_utm(capa)
 
 
-# ---- 8. el CLI sin terminal ------------------------------------------------
-
-
-def test_cli_sin_terminal_salta_en_vez_de_reventar(tmp_path, monkeypatch, capsys):
-    """`input()` sin tty lanza EOFError: salía el traceback crudo que
-    `_Parser.error` existe para evitar."""
-    from geophis import cli
-
-    origen = tmp_path / "a.geojson"
-    gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs=UTM).to_file(origen)
-    (tmp_path / "a.gpkg").write_bytes(b"ocupado")
-
-    def _sin_terminal(_):
-        raise EOFError
-
-    monkeypatch.setattr("builtins.input", _sin_terminal)
-    assert cli.main([str(origen), "gpkg"]) == 0
-    assert "no hay terminal" in capsys.readouterr().out
-
-
 # ---- 10. la rama hidrologica ---------------------------------------------
 
 
@@ -768,15 +748,6 @@ def test_linea_a_poligono_avisa_de_los_tramos_que_no_cierra(capsys):
     multi = MultiLineString([[(0, 0), (10, 0), (10, 10)], [(50, 50), (60, 50), (60, 60)]])
     geo.linea_a_poligono(gpd.GeoDataFrame(geometry=[multi], crs=UTM))
     assert "solo se cierra el primero" in capsys.readouterr().out
-
-
-def test_cli_sin_tipo_lo_dice_en_espanol(capsys):
-    """Salía el texto de argparse en inglés dentro del mensaje en español."""
-    from geophis.cli import main
-
-    with pytest.raises(SystemExit):
-        main(["solo.shp"])
-    assert "falta el TIPO" in capsys.readouterr().err
 
 
 def test_eliminar_menores_avisa_de_los_que_no_pudo_absorber(capsys):

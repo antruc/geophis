@@ -45,7 +45,6 @@ CAPAS = {
     "lamina": 3,
     "barridos": 4,  # lo que MIDE. Corre la cadena de `zonas` a varios `h`.
     "parametros": 5,  # procedencia. Encadena todo lo anterior.
-    "cli": 6,  # la interfaz. Encima de todo.
 }
 
 # Imports DIFERIDOS permitidos: (modulo, modulo_importado, motivo).
@@ -68,10 +67,6 @@ DIFERIDOS_OK = {
         "rasterio y scipy, y `geometria` se importa al hacer `import geophis`. "
         "Solo lo usan `repartir_por_cercania` y sus ayudantes. Ver "
         "test_carga_diferida.py."
-    ),
-    ("cli", "geophis"): (
-        "import perezoso a proposito: `geophis ayuda` no tiene por que cargar "
-        "geopandas, que son segundos de arranque para imprimir un texto."
     ),
 }
 

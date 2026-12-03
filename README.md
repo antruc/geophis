@@ -18,7 +18,6 @@ tarea y que una IA puede escribir por ti**
 - [Instalación](#instalación)
 - [Scripts hechos con IA](#scripts-hechos-con-ia)
 - [Ejemplo básico](#ejemplo-básico)
-- [Comando de consola](#comando-de-consola)
 - [Documentación](#documentación)
 - [Convenciones](#convenciones)
 - [Desarrollo](#desarrollo)
@@ -105,22 +104,6 @@ geo.guardar(predio, "predio_utm.shp")
 
 Scripts completos en [`ejemplos/`](https://github.com/antruc/geophis/tree/main/ejemplos)
 
-## Comando de consola
-
-Convierte capas entre formatos. Queda disponible al instalar geophis
-
-```bash
-geophis predio.shp kmz          # crea predio.kmz
-geophis ruta.gpx shp            # crea ruta.shp
-geophis a.shp b.shp c.shp kmz   # varios a la vez
-geophis ayuda
-```
-
-- Formatos: `shp`, `gpkg`, `geojson`, `gpx`, `kml`, `kmz`
-- La salida queda en la misma carpeta, con el mismo nombre y la extensión nueva
-- Para varios archivos, arrástralos juntos a la terminal y escribe el formato al final
-- Si la salida ya existe, pregunta antes de sobrescribir; `--si` sobrescribe sin preguntar
-
 ## Documentación
 
 | Archivo | Para qué |
@@ -168,7 +151,6 @@ ruff format src tests ejemplos  # formateo
 | [src/geophis/parametros.py](src/geophis/parametros.py), [metrologia.py](src/geophis/metrologia.py) | Parámetros con procedencia y las reglas que los derivan |
 | [src/geophis/barridos.py](src/geophis/barridos.py) | Cadenas completas sobre el MDE y barridos de parámetros |
 | [src/geophis/lamina.py](src/geophis/lamina.py) | PNG de revisión de varios paneles |
-| [src/geophis/cli.py](src/geophis/cli.py) | El comando `geophis` de conversión entre formatos |
 
 ## Licencia
 

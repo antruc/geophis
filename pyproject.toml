@@ -63,9 +63,6 @@ Documentation = "https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS
 Repository = "https://github.com/antruc/geophis"
 Issues = "https://github.com/antruc/geophis/issues"
 
-[project.scripts]
-geophis = "geophis.cli:main"
-
 [project.optional-dependencies]
 dev = ["pytest>=7", "ruff>=0.1"]
 
