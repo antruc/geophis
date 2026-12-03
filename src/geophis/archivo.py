@@ -27,6 +27,7 @@ from .proyeccion import (
     _UNIDADES_AREA,
     _UNIDADES_LONGITUD,
     _area_m2,
+    _avisar_datum,
     _exigir_crs,
     _exigir_destino,
     _longitud_m,
@@ -1293,6 +1294,8 @@ def _a_geografico(gdf: gpd.GeoDataFrame, ext: str) -> gpd.GeoDataFrame:
     if gdf.crs.to_epsg() != 4326:
         if _mostrar():
             print(f"guardar: reproyectando a EPSG:4326 para {ext}")
+        # fuera de `_mostrar`: un cambio de datum de 12 m es un defecto, no reporte
+        _avisar_datum(gdf, 4326, "capa", "guardar")
         return gdf.to_crs(epsg=4326)
     return gdf
 
@@ -1855,10 +1858,13 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
       sale tal cual.
     - `crs`: texto corto (`EPSG:32613`, o el nombre si no tiene código); None
       si el archivo no trae.
+    - `extension`: `(xmin, ymin, xmax, ymax)` en las unidades del archivo,
+      None si está vacía. Sin CRS es la única pista: |x| <= 180 y |y| <= 90
+      es "en grados", el mismo criterio que `columnas_lon`/`columnas_lat`.
 
     Con un .csv o .xlsx lee una muestra de 200 filas con el mismo lector que
     `cargar_puntos`, así que la cabecera y la carga no discrepan. Ahí `tipos`
-    es `["Point"]`, `crs`, `epsg` y `n` son None, y suma:
+    es `["Point"]`, `crs`, `epsg`, `n` y `extension` son None, y suma:
 
     - `xy`: columnas X e Y sugeridas por nombre (`x`, `este`, `lon`... /
       `y`, `norte`, `lat`...); si falta una, la primera columna libre.
@@ -1885,7 +1891,9 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     if capa is not None and capa not in nombres:
         raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {nombres}")
     with _traducir_avisos(), _traducir_errores(ruta):
-        info = read_info(ruta, layer=capa, force_feature_count=True)
+        info = read_info(
+            ruta, layer=capa, force_feature_count=True, force_total_bounds=True
+        )
         n = int(info["features"])
         # None = tabla sin columna de geometría; KML o capa mixta dicen "Unknown"
         declarado = info["geometry_type"]
@@ -1901,6 +1909,12 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         geoms = _callado(cargar)(ruta, capa=capa)
         campos = [str(c) for c in geoms.columns if c != geoms.geometry.name]
     crs = CRS.from_user_input(info["crs"]) if info["crs"] else None
+    limites = info.get("total_bounds")
+    extension = (
+        tuple(float(v) for v in limites)
+        if n and limites is not None and np.isfinite(limites).all()
+        else None
+    )
     cabecera = {
         "capas": capas,
         "capa": capa,
@@ -1909,6 +1923,7 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         "crs": _crs_corto(crs) if crs is not None else None,
         "epsg": crs.to_epsg() if crs is not None else None,
         "n": n,
+        "extension": extension,
     }
     if _mostrar():
         print(
@@ -1946,6 +1961,7 @@ def _cabecera_tabla(ruta: str | PathLike[str]) -> dict[str, Any]:
         "crs": None,
         "epsg": None,
         "n": None,
+        "extension": None,
         "xy": (x, y),
         "columnas_lon": lon,
         "columnas_lat": lat,

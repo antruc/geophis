@@ -300,6 +300,7 @@ def test_leer_cabecera_vectoriales(tmp_path):
         "crs": "EPSG:32613",
         "epsg": 32613,
         "n": 2,
+        "extension": (0.0, 0.0, 1.0, 1.0),
     }
     assert geo.leer_cabecera(gpkg, capa="pozos")["tipos"] == ["Point"]
     with pytest.raises(ValueError, match="no tiene la capa 'x'"):
@@ -323,6 +324,7 @@ def test_leer_cabecera_vectoriales(tmp_path):
     vacia = tmp_path / "vacia.gpkg"
     pol.iloc[:0].to_file(vacia)
     assert geo.leer_cabecera(vacia)["tipos"] is None
+    assert geo.leer_cabecera(vacia)["extension"] is None
 
     # tabla sin geometría en un gpkg: read_dataframe da un DataFrame sin geom_type
     from pyogrio import write_dataframe
@@ -330,6 +332,33 @@ def test_leer_cabecera_vectoriales(tmp_path):
     write_dataframe(__import__("pandas").DataFrame({"a": [1, 2]}), gpkg, layer="tabla")
     c = geo.leer_cabecera(gpkg, capa="tabla")
     assert c["tipos"] is None and c["n"] == 2
+
+
+def test_leer_cabecera_extension_de_shp_sin_prj(tmp_path):
+    """Sin .prj la extensión es la única pista de si las coordenadas son grados."""
+
+    def sin_prj(x, y, nombre):
+        g = gpd.GeoDataFrame(geometry=[Point(x, y)], crs=4326)
+        g.to_file(tmp_path / f"{nombre}.shp")
+        (tmp_path / f"{nombre}.prj").unlink()
+        return geo.leer_cabecera(tmp_path / f"{nombre}.shp")
+
+    c = sin_prj(-104.5, 19.0, "grados")
+    assert c["crs"] is None and c["extension"] == (-104.5, 19.0, -104.5, 19.0)
+    xmin, ymin, xmax, ymax = sin_prj(650000, 2100000, "utm")["extension"]
+    assert abs(xmax) > 180 and abs(ymax) > 90
+
+
+def test_guardar_kml_avisa_cambio_de_datum(tmp_path, capsys):
+    """NAD27 a WGS84 en México es de 12 m: `guardar` lo dice, como `reproyectar`."""
+    for epsg in (26713, 32613):
+        g = gpd.GeoDataFrame(geometry=[Point(650000, 2100000)], crs=epsg)
+        geo.guardar(g, tmp_path / f"{epsg}.kml")
+        sale = capsys.readouterr().out
+        if epsg == 26713:
+            assert "Aviso guardar: capa: el cambio de datum" in sale and "12 m" in sale
+        else:
+            assert "Aviso" not in sale
 
 
 def test_exportar_tabla_xlsx_columna_toda_nula(tmp_path):
@@ -354,6 +383,7 @@ def test_leer_cabecera_tablas(tmp_path):
     csv = tmp_path / "p.csv"
     csv.write_text("id;este;norte;lon\n1;500000,5;2270000;-104,5\n", encoding="cp1252")
     c = geo.leer_cabecera(csv)
+    assert c["extension"] is None
     assert c["campos"] == ["id", "este", "norte", "lon"] and c["xy"] == ("este", "norte")
     assert c["columnas_lon"] == {"id", "lon"} and c["columnas_lat"] == {"id"}
     assert c["tipos"] == ["Point"] and c["n"] is None

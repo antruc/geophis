@@ -87,7 +87,9 @@ def _exigir_destino(destino: Any, que: str = "destino") -> None:
         ) from e
 
 
-def _avisar_datum(gdf: gpd.GeoDataFrame, destino: Any, nombre: str) -> None:
+def _avisar_datum(
+    gdf: gpd.GeoDataFrame, destino: Any, nombre: str, funcion: str = "reproyectar"
+) -> None:
     """Avisa si el cambio de datum de `gdf.crs` a `destino` es inexacto.
 
     `to_crs` toma la operación que PROJ tenga a mano, y entre NAD27 y WGS84 /
@@ -96,7 +98,8 @@ def _avisar_datum(gdf: gpd.GeoDataFrame, destino: Any, nombre: str) -> None:
     disponible tiene exactitud desconocida o de más de 1 m, o si hay una mejor
     que no se puede usar porque falta su rejilla. Mismo datum (solo cambia la
     proyección): sale sin consultar nada. No descarga rejillas ni activa
-    PROJ_NETWORK: la rejilla correcta la decide el usuario.
+    PROJ_NETWORK: la rejilla correcta la decide el usuario. `funcion` es el
+    prefijo del aviso (`Aviso guardar:`), para saber quién lo dio.
     """
     origen, dest = gdf.crs, CRS.from_user_input(destino)
     geo_o, geo_d = origen.geodetic_crs, dest.geodetic_crs
@@ -124,12 +127,12 @@ def _avisar_datum(gdf: gpd.GeoDataFrame, destino: Any, nombre: str) -> None:
         return
     txt = "desconocida" if exact < 0 else f"{exact:g} m"
     print(
-        f"Aviso reproyectar: {nombre}: el cambio de datum de {geo_o.name} a {geo_d.name} "
+        f"Aviso {funcion}: {nombre}: el cambio de datum de {geo_o.name} a {geo_d.name} "
         f"tiene exactitud {txt}; las coordenadas pueden derivar metros"
     )
     for acc, rejillas in faltan[:3]:
         print(
-            f"Aviso reproyectar: {nombre}: hay una operación de {acc:g} m que no se usa "
+            f"Aviso {funcion}: {nombre}: hay una operación de {acc:g} m que no se usa "
             f"porque falta la rejilla {', '.join(rejillas)}"
         )
 
