@@ -1284,6 +1284,9 @@ def planos_de_curva(
 
 # Causa (primera linea) y arreglo (segunda) de las mesetas a cota de curva, por
 # metodo. El porque largo vive en GEOPHIS.md, tabla de sintomas.
+# ponytail: `malla` cae en "rbf" y su consejo (`vecinos`) no le aplica, pero no
+# llega a salir: la placa penaliza la curvatura y no deja mesetas (cerro de
+# anillos: TIN 2.77 ha, malla 0). Si un predio real las da, aviso propio aqui.
 _AVISO_PLANOS = {
     "tin": (
         "triángulos con sus tres vértices en la MISMA curva",

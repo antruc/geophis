@@ -893,6 +893,13 @@ def test_interpolar_mde_tin_avisa_planos_a_cota_de_curva(capsys):
     geo.interpolar_mde(cerro, "cota", resolucion=5, intervalo_muestreo=5, vecinos=8)
     salida = capsys.readouterr().out
     assert "MDE SPLINE son planos" in salida and "anisótropa" in salida
+    # la malla NO: la placa penaliza la curvatura y sube un domo suave sobre la
+    # cima en vez de una meseta. Por eso no tiene aviso propio en `_AVISO_PLANOS`
+    mde, tf = geo.interpolar_mde(
+        cerro, "cota", resolucion=5, intervalo_muestreo=5, metodo="malla"
+    )
+    assert "MALLA son planos" not in capsys.readouterr().out
+    assert not geo.planos_de_curva(mde, tf, cerro, "cota").any()
 
     geo.interpolar_mde(_curvas_rampa(), "cota", resolucion=5, metodo="tin")
     assert "planos exactos" not in capsys.readouterr().out
