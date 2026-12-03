@@ -108,7 +108,7 @@ import geophis as geo
 | [`simplificar`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Simplifica la cobertura de polígonos sin romper la partición; líneas por Douglas-Peucker |
 | [`cerrar_microhuecos`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Cierra rendijas entre vecinos sin invadir al vecino |
 | [`rellenar_huecos`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Quita los huecos de DENTRO de cada polígono (los anillos interiores) |
-| [`subdividir_por_area`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Parte polígonos grandes por bisección |
+| [`subdividir_por_area`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Parte polígonos grandes por bisección; crea `campo_area` si no existe |
 | [`eliminar_menores`](../src/geophis/GEOPHIS.md#geometriapy-vector) | *Eliminar* (Eliminate): absorbe los polígonos chicos en su mejor vecino |
 | [`ruta_red`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Ruta más rápida sobre una red de líneas, con velocidad por tipo de vía y sentidos únicos; campos `METROS` y `MINUTOS` |
 | [`isocronas`](../src/geophis/GEOPHIS.md#geometriapy-vector) | Lo que se alcanza por la red en menos de cada corte de tiempo, desde o hacia uno o varios orígenes; líneas o polígonos con `ancho` |
