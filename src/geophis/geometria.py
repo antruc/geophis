@@ -450,7 +450,8 @@ def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDa
 
     Con `campo` genera una línea por cada valor distinto de esa columna
     (agrupación); sin él, todos los puntos forman una sola línea. El orden es
-    el de las filas: si necesitas otro, ordénalo al cargar con `cargar_puntos(..., orden=...)`.
+    el de las filas: si necesitas otro, `ordenar_filas(gdf, "SECUENCIA")` antes, o
+    `cargar_puntos(..., orden=...)` al cargar una tabla.
     Requiere al menos 2 puntos por línea. Los multipuntos se separan en sus
     puntos, en orden.
     """

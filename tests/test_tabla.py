@@ -395,6 +395,30 @@ def test_ordenar_filas_renumera_el_indice(capa):
     assert list(c["ID"]) == [3, 2, 1] and list(c.index) == [0, 1, 2]
 
 
+def test_ordenar_filas_estable_y_falla_en_espanol_con_campo_mezclado():
+    # quicksort (el de pandas con un campo) desordena estos empates
+    k = [i % 3 for i in range(20)]
+    pts = gpd.GeoDataFrame(
+        {"n": range(20), "k": k}, geometry=[Point(i, 0) for i in range(20)], crs=32613
+    )
+    esperado = sorted(range(20), key=lambda i: k[i])  # sorted de Python es estable
+    assert list(geo.ordenar_filas(pts, "k")["n"]) == esperado
+    assert list(geo.ordenar_filas(pts, "k", descendente=True)["n"]) == sorted(
+        range(20), key=lambda i: -k[i]
+    )
+
+    mixta = gpd.GeoDataFrame({"k": [7, "A", None]}, geometry=[Point(0, 0)] * 3, crs=32613)
+    with pytest.raises(ValueError, match=r"\['k'\] mezcla números y texto"):
+        geo.ordenar_filas(mixta, "k")
+    # la salida que propone el mensaje funciona
+    assert list(
+        geo.ordenar_filas(geo.cambiar_tipo(mixta, "k", "texto"), "k")["k"][:2]
+    ) == [
+        "7",
+        "A",
+    ]
+
+
 def test_crear_capa_exige_crs_y_tipa_una_capa_vacia():
     with pytest.raises(ValueError, match="crs"):
         geo.crear_capa([box(0, 0, 1, 1)], None)

@@ -781,14 +781,32 @@ def ordenar_filas(
 ) -> gpd.GeoDataFrame:
     """Ordenar: filas ordenadas por uno o más campos. Devuelve copia.
 
-    Los nulos van al final. El índice se renumera 0..n-1, que evita etiquetas
-    repetidas en los pasos siguientes.
+    Los nulos van al final. Es estable: en un empate las filas conservan el
+    orden que traían, que es el de los vértices si luego se unen con
+    `puntos_a_linea` o `puntos_a_poligono`. El índice se renumera 0..n-1, que
+    evita etiquetas repetidas en los pasos siguientes.
 
         capa = geo.ordenar_filas(capa, "SUP", descendente=True)
+
+    FALLA si un campo mezcla números y texto: no hay un orden entre `7` y `"A"`.
     """
     por = _como_lista(por)
     _exigir_campos(gdf, por)
-    salida = gdf.sort_values(por, ascending=not descendente).reset_index(drop=True)
+    try:
+        # `kind` solo aplica con un campo; con varios pandas ya es estable
+        salida = gdf.sort_values(por, ascending=not descendente, kind="stable")
+    except TypeError:
+        mezclados = [
+            c
+            for c in por
+            if gdf[c].dropna().map(lambda v: isinstance(v, str)).nunique() > 1
+        ]
+        raise ValueError(
+            f"ordenar_filas: {mezclados or por} mezcla números y texto, y no se "
+            "puede ordenar.\n"
+            "   Haz: cambiar_tipo(gdf, campo, 'texto') para ordenarlo como texto"
+        ) from None
+    salida = salida.reset_index(drop=True)
     if _mostrar():
         sentido = "descendente" if descendente else "ascendente"
         print(f"ordenar_filas: {len(salida)} entidades por {por} ({sentido})")

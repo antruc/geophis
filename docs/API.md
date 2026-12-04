@@ -48,7 +48,7 @@ import geophis as geo
 | [`cambiar_tipo`](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos) | A texto, entero, decimal o fecha; falla si un valor no convierte |
 | [`reemplazar_valores`](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos) | `{viejo: nuevo}`; lo no listado queda igual |
 | [`calcular_fecha_hora`](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos) | `FECHA` y `HORA_LOCAL` desde el tiempo UTC del GPS (`utc_offset=-6`) |
-| [`ordenar_filas`](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos) | *Sort* por uno o más campos |
+| [`ordenar_filas`](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos) | *Sort* estable por uno o más campos |
 | [`crear_capa`](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos) | Capa desde cero: geometrías, CRS obligatorio y atributos |
 
 ## [proyeccion.py: CRS](../src/geophis/GEOPHIS.md#proyeccionpy-crs)
