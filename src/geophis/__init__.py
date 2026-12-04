@@ -492,7 +492,7 @@ MOSTRAR = True
 # procesos que caben en la RAM libre (`barridos._bytes_tarea`).
 NUCLEOS = max(1, (getattr(os, "process_cpu_count", os.cpu_count)() or 1) - 1)
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 
 # las ya importadas; las diferidas se envuelven en __getattr__ al cargarse
 globals().update({n: _envolver(globals()[n]) for n in __all__ if n in globals()})
