@@ -286,6 +286,7 @@ Cambiar de proyección no cuesta nada, pero cambiar de datum puede: de NAD27 a U
 - **El join de tablas falla si no casa ninguna clave.** Un join que no casa devuelve la capa entera con nulos y el error sale cuatro pasos después como un mapa en blanco. Casi siempre es el tipo (`'007'` del CSV contra `7` del shapefile), y la conversión va del lado que conserva el dato (entero a texto, porque al revés se pierden los ceros).
 - **Los nombres de columna del shapefile** se cortan a 10 caracteres y pueden chocar. Se avisa antes de la corrida, no se renombra: las dos veces que pasó, el arreglo bueno fue elegir un nombre corto con sentido (`SUP`).
 - **El ancho de los campos del .dbf** se fija reescribiendo la cabecera, porque la librería de escritura no lo expone y la alternativa no instala en Python 3.14 en Windows. El texto cuenta bytes: una letra acentuada ocupa 2.
+- **Ordenar es estable (2.2.0).** Con un solo campo pandas ordena con quicksort, y en un empate cambia el orden de las filas: con 20 puntos y una clave que se repite, el orden salió distinto del del archivo. Antes de `puntos_a_linea` eso mueve los vértices sin aviso. `ordenar_filas` y `cargar_puntos(orden=)` conservan el orden del archivo en los empates, y un campo que mezcla números y texto (una celda de Excel de cada tipo) falla en español en vez de con el error de pandas. Lo destapó Nahual, que tenía su propio `ordenar` por las dos razones.
 
 ### Formatos de salida: que el archivo abra en cualquier programa
 
@@ -297,6 +298,13 @@ Se revisó cada formato que escribe `guardar` contra el estándar y contra lo qu
 - **Nombres de campo que el formato no admite, renombrados con aviso.** Es la excepción a "no se renombra" de arriba, y por la gravedad: `<ogr:SUP (ha)>` no es XML, y ese GPX no abría en NINGÚN programa; ArcGIS rechaza espacios y paréntesis en un .shp. Se pasa a ASCII porque qué acepta cada GPS fuera de él no está documentado.
 - **Coordenadas a 6 decimales en GPX, KML y GeoJSON** (~10 cm). GDAL escribía 15: nanómetros que nadie midió, el archivo un 50 % más pesado. En el GPX de Cuyutlán los 94 vértices quedaron idénticos a los de Global Mapper.
 - **Avisos, sin quitar nada:** texto de más de 254 bytes en .shp, y tracks de más de 10 000 puntos, rutas de más de 200 o más de 500 waypoints (límites de importación de Garmin).
+- **.csv y .xlsx son la tabla, con X/Y si son puntos (2.2.0).** Antes `guardar` mandaba el .csv al driver de GDAL, que fallaba con cualquier geometría ("Could not set geometry"); el .xlsx ni se aceptaba. Ahora escribe con `exportar_tabla` y, si la capa es de puntos, añade sus coordenadas con `calcular_coordenadas`. Un multipunto sale en una fila por punto, porque una fila lleva una sola coordenada. Las filas sin geometría se conservan con la coordenada vacía: partir multipuntos con `explode` las tiraba, y una fila sin coordenada de un CSV desaparecía de la tabla sin aviso. De líneas o polígonos solo van los atributos, con aviso: no hay una coordenada que poner, y elegir una es `entidad_a_punto`. Para que `guardar` (capa 1) pueda llamar a `calcular_coordenadas`, esta pasó de `geometria` a `proyeccion` (capa 0); no dependía de nada de `geometria`.
+
+### Convertir elige el lector (2.2.0)
+
+`convertir` decide cómo leer, no `cargar`: con `x`/`y`, la tabla va por `cargar_puntos` (con `crs` como su EPSG); un .gpx, por `cargar_gpx`; el resto, por `cargar`. `transformar(gdf) -> gdf` va entre leer y guardar. Así Nahual borró su copia de la misma lógica y llama a `geo.convertir` tal cual.
+
+Se decide por `x`/`y`, no por la extensión: `cargar("wkt.csv", crs=...)` ya abre un CSV con columna WKT, y mandar todo .csv a `cargar_puntos` lo rompería. `transformar` es una función y no un nombre (`geometria="puntos_a_linea"`) para que geophis no tenga que conocer el menú de nadie.
 
 ## 8. Rutas
 
@@ -361,4 +369,5 @@ Con hilos en vez de procesos el spline iba más lento (0.77x): scipy recorre cad
 | Que `acondicionar_mde` repare solo los sumideros | Taparía endorreicas reales; la reparación se pide aparte, después de leer el aviso |
 | Una sola cuenca por desagüe para partir un predio | Deja el 63 % sin cubrir y solapa |
 | Un "PLANO" en la exposición | El plano exacto del TIN es artefacto; se llama "SIN ORIENTACIÓN" y un plano con umbral sale de la pendiente |
+| Que `cargar` elija el lector por extensión (GPX a `cargar_gpx`) | Recursión infinita: `cargar_gpx` llama a `cargar` para las rutas y cuando ninguna capa trae datos. Y cambia lo que devuelve hoy `cargar(gpx, capa="tracks")`. Se queda en `convertir` |
 | Componer las rutas sumando texto (`SALIDAS + r"\PENDIENTES.shp"`) | Solo funciona en Windows. En Linux la misma línea escribió `.gpkg`, `.gpx`, `.tif`, `.xlsx`, `.csv` y `.png` fuera de la carpeta, con `\` en el nombre y sin aviso; `.kmz` falló y solo `.shp` acertó. Las rutas son `Path` y se componen con `/`: todas las funciones que leen o escriben lo aceptan |

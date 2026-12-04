@@ -32,7 +32,7 @@ Para automatizar el trabajo forestal y territorial que termina en un entregable:
 
 **Qué cubre:**
 
-- **Vector y tabla:** cargar y guardar entre shp, gpkg, geojson, gpx, kml, kmz, CSV y Excel; recortar, disolver, zona de influencia, superficies, uniones y edición de campos
+- **Vector y tabla:** cargar, guardar y convertir entre shp, gpkg, geojson, gpx, kml, kmz, CSV y Excel (`convertir("puntos.xlsx", "puntos.kmz", x="X", y="Y", crs=32613)` en una línea); recortar, disolver, zona de influencia, superficies, uniones y edición de campos
 - **Ráster y terreno:** MDE desde curvas de nivel, pendiente, clases por rangos sin moteado, índices de vegetación y rutas sobre el terreno o una red de caminos
 - **Hidrología:** flujo, red de drenaje, orden de cauces, cuencas y microcuencas
 - **Sentinel-2:** la imagen más limpia de una temporada sobre el predio, sin cuenta ni token, con la cita obligatoria y una lámina PNG de revisión
@@ -145,7 +145,7 @@ ruff format src tests ejemplos  # formateo
 | [src/geophis/archivo.py](src/geophis/archivo.py) | Cargar y guardar capas: shp, gpkg, geojson, gpx, kml, kmz, CSV y Excel |
 | [src/geophis/geometria.py](src/geophis/geometria.py) | Recortar, disolver, zona de influencia, fusionar, solapes, superficies |
 | [src/geophis/tabla.py](src/geophis/tabla.py) | Tabla de atributos: seleccionar, resumir, unir y editar campos |
-| [src/geophis/proyeccion.py](src/geophis/proyeccion.py) | CRS, reproyección y detección de la zona UTM |
+| [src/geophis/proyeccion.py](src/geophis/proyeccion.py) | CRS, reproyección, detección de la zona UTM y coordenadas de puntos |
 | [src/geophis/raster.py](src/geophis/raster.py) | E/S ráster, remuestreo, MDE desde curvas, pendiente y rutas |
 | [src/geophis/zonas.py](src/geophis/zonas.py) | De un ráster continuo a polígonos por rangos (reclasificar, sieve, poligonizar) |
 | [src/geophis/hidrologia.py](src/geophis/hidrologia.py) | Flujo D8, red de drenaje y cuencas (único módulo que usa pysheds) |

@@ -358,8 +358,8 @@ def cargar_puntos(
         reproyectar ni medir.
     orden : str, opcional
         Columna de secuencia por la que ordenar las filas antes de armar la
-        capa. Si es None se respeta el orden del archivo. Solo importa si luego
-        conviertes los puntos a línea o polígono.
+        capa. Si es None se respeta el orden del archivo, y también en los
+        empates. Solo importa si luego conviertes los puntos a línea o polígono.
 
     Devuelve
     --------
