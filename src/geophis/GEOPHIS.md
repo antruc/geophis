@@ -103,11 +103,11 @@ Con varias llamadas a `derivar_parametros` sobre el mismo predio (otro método, 
 - Docstring corto al inicio: qué, y por qué si no es obvio.
 - Todo valor declarado va en el bloque `CONFIG` en mayúsculas arriba (rutas, distancias, campos, umbrales), con su razón al lado; nunca como argumento dentro de un paso, para que quien revisa o cambia una decisión la encuentre en un solo bloque. Una receta que continúa otra abre su `CONFIG (además de la de ...)` arriba. El EPSG no va ahí: se mide con `detectar_utm(predio)` en el paso 1, salvo que la entrega pida otro CRS, que entonces se declara.
 - Toda ruta es una constante del `CONFIG` que dice si se lee o se escribe. Entrada: `ENTRADA` en el nombre (`ENTRADA_PREDIO`); en una lista de tuplas, la variable del `for` se llama `entrada`. Salida: `SALIDA` en el nombre, `SALIDA_BUFFER` para un archivo, `SALIDAS` para la carpeta (`SALIDAS / "PENDIENTES.shp"`). Nunca una ruta escrita dentro de `cargar` o `guardar`: quien lee el script distingue de un vistazo qué lee y qué escribe.
-- Toda ruta es un `Path` (`from pathlib import Path`; `Path(r"C:\SIG\datos")`) y se compone con `/`, nunca sumando texto: `SALIDAS + r"\PENDIENTES.shp"` falla con un `Path`, y con texto solo funciona en Windows (en Linux o macOS `\` no separa carpetas: según el formato, el archivo sale fuera de `SALIDAS` con `\` en el nombre y sin aviso, o la escritura falla). Todas las funciones de geophis que leen o escriben aceptan `Path`.
+- Toda ruta es un `Path` (`from pathlib import Path`; `Path(r"C:\SIG\datos")`) y se compone con `/`, nunca sumando texto (fuera de Windows `\` no separa carpetas y el archivo sale donde no es, sin aviso). Todas las funciones de geophis aceptan `Path`.
 - Pasos numerados `# ── N. VERBO EN MAYÚSCULAS ──`, lineal, sin funciones propias, reasignando la misma variable (`gdf = geo.algo(gdf)`).
 - Tres o más casos parecidos → lista de tuplas y `for` (el orden puede codificar prioridad). Con dos, escribe los bloques directo.
 - `print()` como reporte. `geo.MOSTRAR = False` calla los reportes de la librería; los avisos de defecto salen igual.
-- Formato: el reporte y el error empiezan por `función:` y el aviso por `Aviso función:` en la columna 0, así que `grep ^Aviso` saca todos los avisos de una corrida. Los avisos de GDAL salen como `Aviso GDAL:`. La pista de código de un aviso o un error va SIEMPRE en su propia línea `   Haz: ...`: el resto del mensaje se entiende sin ella, y una interfaz para quien no programa la quita borrando las líneas que empiezan por `   Haz:`.
+- El reporte y el error empiezan por `función:`; el aviso, por `Aviso función:` en la columna 0 (`grep ^Aviso` saca todos; los de GDAL, `Aviso GDAL:`). La pista de código va en su propia línea `   Haz: ...`.
 - `geo.NUCLEOS` (default: núcleos menos uno, prioridad baja) es cuántos procesos usan los barridos. Con una malla chica van solos en serie; `geo.NUCLEOS = 1` los fuerza en serie.
 - Variables en español y cortas (`gdf`, `capas`, `combinado`); constantes en mayúsculas. Antes de una corrida larga, `comprobar_nombres_shp(gdf)`: el `.shp` corta los nombres a 10 caracteres.
 
@@ -157,7 +157,7 @@ TOL = 0.01  # los rodales parten el predio: el residuo legitimo es reparacion de
 
 # ── 1. CARGAR Y REVISAR ANTES DE NADA ──────────────────────────────────
 predio = geo.cargar(ENTRADA_PREDIO)
-EPSG_UTM = geo.detectar_utm(predio)  # el CRS que pida la entrega manda: si pide otro, declararlo aqui
+EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
 rodales = geo.cargar(ENTRADA_RODALES)
 geo.describir(rodales)  # imprime CRS, vacias, invalidas
@@ -167,7 +167,6 @@ rodales = geo.reparar_geometrias(geo.reproyectar(rodales, EPSG_UTM, "rodales"))
 rodales = geo.recortar(rodales, predio)
 
 # ── 3. UNIR EL INVENTARIO ──────────────────────────────────────────────
-# si falla por tipo ('007' contra 7): cambiar_tipo del lado entero a 'texto'
 rodales = geo.unir_campo(rodales, ENTRADA_INVENTARIO, CLAVE)
 
 # ── 4. SUPERFICIE AL FINAL (R2) Y GUARDAS SOBRE LA SALIDA (R9) ─────────
@@ -203,13 +202,13 @@ Entre 5 y 9.5 no hay mediciones: en P3 se arman las dos variantes y se comparan 
 
 **Cómo se reparten los métodos**, medido en cinco predios contra la carta:
 
-- **TIN con quiebres:** el mejor para la clase alta, porque mide la pendiente media entre dos curvas, que es lo que mide la carta. Deja mesetas falsas a cota de curva (del 5 al 19 % del extent), así que **nunca da los rangos bajos ni la exposición**.
-- **Spline:** los rangos bajos y la exposición cuando `factor_techo` es bajo (−1.1 a −3.8 % en ≥60 %). A su `h` suele fallar la clase alta por ancho.
-- **Malla:** los rangos bajos cuando el spline queda muy grueso (con factor 9.7: malla +7.2 % en ≥60 %, spline −40.1 %). Sobreestima ≥60 % de 7 a 8 % siempre, así que **no es fuente de la clase alta**.
+- **TIN con quiebres:** el mejor para la clase alta, porque mide la pendiente media entre dos curvas, que es lo que mide la carta. Deja mesetas falsas a cota de curva, así que **nunca da los rangos bajos ni la exposición**.
+- **Spline:** los rangos bajos y la exposición cuando `factor_techo` es bajo. A su `h` suele fallar la clase alta por ancho.
+- **Malla:** los rangos bajos cuando el spline queda muy grueso. Sobreestima ≥60 % de 7 a 8 % siempre, así que **no es fuente de la clase alta**.
 
 ### P1. Tabla de rangos con spline
 
-Una interpolación, la clase alta exenta del sieve y una sola pasada (si se sievea todo y luego se rescata la clase alta, el sieve mete en ella píxeles de otras clases y se pierden: 43.21 ha de hueco en un predio real).
+Una interpolación, la clase alta exenta del sieve y una sola pasada (si se sievea todo y luego se rescata la clase alta, el sieve mete en ella píxeles de otras clases y se pierden).
 
 ```python
 """Clases de pendiente del predio con spline (GEOPHIS.md, P1)."""
@@ -229,7 +228,7 @@ TOL = 0.01  # el borde es el del predio: el residuo legitimo es reparacion de ge
 
 # ── 1. CARGAR (R4) ─────────────────────────────────────────────────────
 predio = geo.cargar(ENTRADA_PREDIO)
-EPSG_UTM = geo.detectar_utm(predio)  # el CRS que pida la entrega manda: si pide otro, declararlo aqui
+EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
 dominio = geo.crear_cuadro(predio, margen=MARGEN_DOMINIO)
 curvas = geo.reproyectar(geo.recortar(geo.cargar(ENTRADA_CURVAS, bbox=dominio), dominio), EPSG_UTM, "curvas")
@@ -298,7 +297,7 @@ TOL = 0.01  # el borde es el del predio: el residuo legitimo es reparacion de ge
 
 # ── 1. CARGAR (R4) ─────────────────────────────────────────────────────
 predio = geo.cargar(ENTRADA_PREDIO)
-EPSG_UTM = geo.detectar_utm(predio)  # el CRS que pida la entrega manda: si pide otro, declararlo aqui
+EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
 dominio = geo.crear_cuadro(predio, margen=MARGEN_DOMINIO)
 curvas = geo.reproyectar(geo.recortar(geo.cargar(ENTRADA_CURVAS, bbox=dominio), dominio), EPSG_UTM, "curvas")
@@ -370,7 +369,7 @@ La hidrografía que entró como quiebre no puede juzgar la red de drenaje de ese
 
 ### P3. Tabla completa con la clase alta citada
 
-Continúa P2 cuando recomendó el TIN y hacen falta los demás rangos o la exposición. Los rangos bajos no pueden salir del TIN (mesetas falsas al 0 % y sin orientación, medido: 535 ha en un predio real): salen del spline o de la malla según `factor_techo`, **sin sieve**. Sievear los rangos bajos infla ≥60 % entre 17 y 45 % contra la carta, de cualquier forma que se reparta la mancha; las manchas chicas son terraceo que compensa lo que la superficie suave se empina.
+Continúa P2 cuando recomendó el TIN y hacen falta los demás rangos o la exposición. Los rangos bajos no pueden salir del TIN (mesetas falsas al 0 % y sin orientación): salen del spline o de la malla según `factor_techo`, **sin sieve**. Sievear los rangos bajos infla ≥60 % entre 17 y 45 % contra la carta, de cualquier forma que se reparta la mancha; las manchas chicas son terraceo que compensa lo que la superficie suave se empina.
 
 ```python
 # ── CONFIG (además de la de P2, con RANGOS completos) ───────────────────
@@ -423,7 +422,7 @@ geo.guardar(rangos, SALIDAS / "PENDIENTES.shp")
 
 **La salvedad va pegada a la tabla:** son dos superficies y a dos resoluciones, la clase alta del TIN y el resto del spline o de la malla; los rangos bajos quedan con piezas menores a la UMM (miles, según el predio). El `SIN DATO` del TIN entra por la fila `TIN RESIDUO` y la partición cierra igual.
 
-**La malla, lo que va con la cifra:** sobreestima ≥60 % de 7 a 8 %; pide más relleno de sumideros que el TIN (para hidrología, el TIN con quiebres); un solo proceso, unos 860 B por celda (a 5 m: 1.9 M celdas, 73 s, 1.6 GB). `juzgar_clasificaciones` la acepta con el criterio del TIN, que es un supuesto: un SÍ del juez no la vuelve fuente de la clase alta.
+**La malla, lo que va con la cifra:** sobreestima ≥60 % de 7 a 8 %; pide más relleno de sumideros que el TIN (para hidrología, el TIN con quiebres); un solo proceso, unos 860 B por celda. `juzgar_clasificaciones` la acepta con el criterio del TIN, que es un supuesto: un SÍ del juez no la vuelve fuente de la clase alta.
 
 ## MDE e hidrología
 
@@ -471,9 +470,8 @@ geo.guardar_raster(orden, SALIDAS / "ORDEN.tif", tf, curvas.crs)
 Qué mirar en la consola:
 
 - `acondicionar_mde: N ha sin dato parcheadas`: si no es 0 y no vienes de quemar, es superficie inventada (R8).
-- `Aviso acumulacion_flujo: N celda(s) INTERIOR(es) sin salida de flujo`: el flujo muere dentro y lo que drena ahí desaparece de la red. Mira la fracción; si son de una celda y milímetros, `rellenar_sumideros` y su `informe` viaja con la cifra.
 - `orden_cauces: N celdas numeradas de M en la mascara`: si M es mucho mayor que N, el umbral marca ladera baja.
-- `delimitar_cuenca: ... desagüe movido X m`: la cifra clave; X grande es coordenada mala o umbral demasiado alto.
+- Los sumideros de `acumulacion_flujo` y el desagüe movido de `delimitar_cuenca`: en **Síntoma, causa, arreglo**.
 
 ## Clasificación de superficies (capas que se pisan)
 
@@ -501,7 +499,7 @@ TOL = 0.01  # el borde es el del predio: el residuo legitimo es reparacion de ge
 
 # ── 1. CARGAR: TODO AL MISMO CRS (fusionar no alinea, R3) ──────────────
 predio = geo.cargar(ENTRADA_PREDIO)
-EPSG_UTM = geo.detectar_utm(predio)  # el CRS que pida la entrega manda: si pide otro, declararlo aqui
+EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
 capas = []
 for clase, entrada in SUPERIORES:
@@ -639,16 +637,12 @@ Cada fila es un fallo que ya pasó. La columna del medio es lo que de verdad lo 
 | mucha superficie "SIN ORIENTACION", el rango más bajo inflado, o `Aviso interpolar_mde: ... son planos exactos a la cota de una curva` | mesetas falsas a cota de curva: TIN (triángulos con sus tres vértices en una curva; los `quiebres` solo las quitan en vaguadas) o spline (todos los `vecinos` en una curva: muestreo mucho más fino que la separación, o pocos `vecinos`). Salen a 0 % y sin orientación, iguales a un llano | TIN: rangos bajos y exposición de un MDE spline (P3). Spline: acerca `intervalo_muestreo` a la separación o sube `vecinos` (`derivar_parametros` da los dos). `planos_de_curva` da la máscara |
 | `detectar_cota` avisa de una cota fuera de escalera | curva mal capturada: hace un pico falso | si cae dentro del cuadro de recorte, quítala (`seleccionar_por_atributo`) o corrígela |
 | `Aviso interpolar_mde: N ha del MDE sin dato de origen` | el extent de salida se sale de la envolvente de las curvas: el interpolador no extrapola, sale NaN y aguas abajo es hueco (pendiente NaN, código -1 al reclasificar) | en este orden: 1) sube `margen_borde_celdas` en `cuadros_mde` y recorta del archivo COMPLETO (recortar dos veces no devuelve lo que el primer recorte tiró); 2) comprueba que las curvas de verdad rebasan `cuadro_salida`, si la cartografía se acaba en el lindero hace falta otra fuente; 3) si no la hay, encoge `cuadro_salida`: mejor entregar menos superficie que inventarla (R8) |
-| `quemar_cauces` devuelve `n_pixeles = 0` | cauces en otro CRS o en otro predio | `reproyectar(cauces, crs_del_raster)` antes (R3) |
 | `Aviso acumulacion_flujo: N celda(s) INTERIOR(es) sin salida de flujo` | sumideros del priority-flood | mira la fracción y `ES_SUMIDER`; `rellenar_sumideros` con su `informe` |
 | la cuenca sale de media finca | el predio drena por dos sitios | `microcuencas` |
 | `delimitar_cuenca: desagüe movido X m` con X grande | coordenada mala o `umbral` muy alto | corrige la coordenada o baja el umbral |
 | `unir_campo` falla o el mapa sale en blanco | el tipo de la clave (`'007'` no es `7`) | convierte del lado que conserva el dato: entero a texto |
 | una columna se renombró sola al guardar `.shp` | corte a 10 caracteres o colisión | `comprobar_nombres_shp` antes de la corrida larga; un nombre corto con sentido (`SUP`) |
 | la capa cierra con menos superficie que el polígono | `rasterizar(todo_tocado=False)` y luego recorte vectorial | `todo_tocado=True` (R8) |
-| `Aviso barrer_...: BrokenProcessPool` o `MemoryError` en un barrido | una malla por proceso no cabe | nada: sigue en serie con las mismas filas; `geo.NUCLEOS = 1` lo evita |
-| `repartir_por_cercania` falla por el tope de 20 M píxeles | el tope mide el rectángulo envolvente del conflicto | sube `resolucion` a 2 o 5 |
-| `lamina` falla con "no comparte malla" | dos `imagen_sentinel2` en mallas distintas | `crs=` de la primera y `alinear_rasters` |
 | el relleno de `escenas_relleno` no sale como `usada` | `max_fechas` o `max_dias` se agotan con las propias | `max_fechas=len(escenas)+len(relleno)`, y un `MAX_DIAS` declarado que alcance la fecha del relleno |
 
 ## Lo que la librería no hace
@@ -659,9 +653,7 @@ No hace teledetección clasificada, ni geocodificación, ni se conecta con SIG d
 
 Plantilla de cada entrada: firma → qué devuelve. Qué hace. **TRAMPA** lo que muerde en silencio, **AVISA** lo que imprime siempre, **FALLA** cuándo levanta error, **VER** la regla o receta que la usa.
 
-Un error de los DATOS (capa vacía, geometría nula o inválida, tipo de geometría equivocado, columna mezclada) nombra en su primera línea la cosa, no el parámetro: `puntos_a_linea: la capa tiene 1 entidad(es) sin geometría...`, y el parámetro va solo en `Haz:`. Un error de la LLAMADA (falta un argumento, el tipo no cuadra) sí lo nombra: `` `distancia` debe ser un número ``.
-
-Todo FALLA sale en español: `ValueError` para datos y argumentos, `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red. Lo que nace en pandas, shapely o pyproj llega traducido y con la función delante (`recortar: una geometría no es válida cerca de (5, 5)...`); un argumento que falta, sobra o es del tipo equivocado, un NaN o un ráster que no es 2D, igual. El traceback muestra solo el mensaje en español; el error original de la dependencia queda en `e.original` (`except ValueError as e: print(e.original)`). Un error en inglés es un defecto de geophis: repórtalo con la consola entera.
+Todo FALLA sale en español y con la función delante: `ValueError` para datos y argumentos, `OSError` para archivos y `RuntimeError` para la red. El error original de pandas, shapely o pyproj queda en `e.original`. Un error en inglés es un defecto de geophis: repórtalo con la consola entera.
 
 ### archivo.py: E/S de capas
 
@@ -680,10 +672,10 @@ Todo FALLA sale en español: `ValueError` para datos y argumentos, `OSError` (`F
 
 Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .kml, .kmz y .dxf (DXF solo guarda `Layer` y la geometría: las demás columnas se descartan y AVISA). .csv y .xlsx guardan la tabla: los puntos con sus coordenadas, las líneas y polígonos solo con atributos. Otra extensión FALLA antes de escribir.
 
-- `cargar(ruta, capa=None, bbox=None, crs=None)` → GeoDataFrame (formatos: tabla de arriba). `capa` elige en multicapa (`listar_capas`). `bbox` (capa, geometría o tupla, en cualquier CRS) lee SOLO las entidades que tocan esa ventana: no recorta, `recortar` sigue haciendo falta. Con cartografía estatal es memoria, no comodidad. `crs` ASIGNA el CRS cuando el archivo no lo trae (DXF nunca: `cargar("plano.dxf", crs=32613)`; la capa de CAD va en la columna `Layer`). Una carpeta que no es .gdb y no tiene .shp legibles FALLA: pasa el archivo de dentro. FALLA si no hay CRS y no se pasa, o si lo trae distinto. KML/KMZ: quita las columnas de presentación de LIBKML que traen el default en todas las filas, y si TODAS las `description` traen la tabla HTML de ArcGIS con los mismos campos, la convierte en columnas (`<Null>` es nulo; los ceros a la izquierda se quedan como texto). VER: R4.
+- `cargar(ruta, capa=None, bbox=None, crs=None)` → GeoDataFrame (formatos: tabla de arriba). `capa` elige en multicapa (`listar_capas`). `bbox` (capa, geometría o tupla, en cualquier CRS) lee SOLO las entidades que tocan esa ventana: no recorta, `recortar` sigue haciendo falta. Con cartografía estatal es memoria, no comodidad. `crs` ASIGNA el CRS cuando el archivo no lo trae (DXF nunca: `cargar("plano.dxf", crs=32613)`; la capa de CAD va en la columna `Layer`). Una carpeta que no es .gdb y no tiene .shp legibles FALLA: pasa el archivo de dentro. FALLA si no hay CRS y no se pasa, o si lo trae distinto. KML/KMZ: si todas las `description` traen la tabla HTML de ArcGIS, sus campos salen como columnas. VER: R4.
 - `cargar_puntos(ruta, x="x", y="y", epsg=None, orden=None)` → puntos desde CSV/.xlsx. El CSV puede venir de Excel en español: `,` o `;` (con `;`, coma decimal), UTF-8 o cp1252. `epsg` fija el CRS (código EPSG, `"EPSG:32613"` o el `.crs` de otra capa); FALLA sin él, como `cargar`, con un EPSG que no existe, con `x == y` y con un .xlsx dañado. Una fila sin coordenada queda con geometría nula y AVISA. `orden` ordena filas antes de convertir a línea o polígono; en un empate respeta el orden del archivo, y FALLA si esa columna mezcla números y texto, igual que `ordenar_filas`.
 - `convertir(entrada, salida, capa=None, gpx_como=None, x=None, y=None, crs=None, transformar=None)`: `cargar` + `guardar` en una línea. Con `x`/`y` lee la tabla con `cargar_puntos` (`crs` obligatorio, el de esas columnas); un .gpx va por `cargar_gpx` (autodetecta la capa con datos); el resto por `cargar` con `capa` y `crs`. `transformar(gdf) -> gdf` va entre cargar y guardar: `convertir("p.csv", "l.shp", x="X", y="Y", crs=32613, transformar=geo.puntos_a_linea)`.
-- `guardar(gdf, ruta, gpx_como=None, anchos=None, decimales=None)`: formato por extensión; .csv/.xlsx escribe la tabla con `exportar_tabla` y, si son puntos, sus coordenadas (`calcular_coordenadas`; un multipunto, una fila por punto); de líneas o polígonos solo los atributos, con AVISO; .gpx/.kml/.kmz/.geojson reproyectan a EPSG:4326 (GeoJSON según RFC 7946, sin `crs`: para UTM usa .gpkg). KML/KMZ FALLAN en español si hay geometrías inválidas (polígono en moño, hueco fuera...), con la primera y dónde se cruza; llevan `<name>` con la misma regla que GPX. Los esquemas abren igual en ArcGIS, QGIS y Google Earth. En .shp los nombres con caracteres que ArcGIS no admite pasan a letras, dígitos y `_` (`SUP (ha)` → `SUP_ha`, `1clave` → `C_1clave`), AVISA del texto de más de 254 bytes (el .dbf lo corta) y al sobrescribir borra los auxiliares e índices viejos. **A GPX no elijas el tipo: lo decide la geometría.** Puntos → waypoints (multipuntos, uno por punto), líneas → track, polígonos → contorno como track. Las entidades sin coordenada (nulas o vacías) se descartan con AVISO; si no queda ninguna, FALLA. Solo viajan los campos del esquema GPX 1.1 (name, cmt, desc, src, sym, type, ele, time; en tracks y rutas, number en vez de sym/ele/time), sin importar mayúsculas (`NAME` → `<name>`, `ELEVATION` → `<ele>`). El resto se descarta con AVISO que los nombra: si importan, guarda en .gpkg o .kml. Sin `NAME`, `<name>` sale de NOMBRE, CLAVE o ID si son únicos, o es `<archivo> 1, 2...`. AVISA si se pasan los límites de importación de Garmin (10 000 puntos por track, 200 por ruta, 500 waypoints). No pases `gpx_como`; solo `gpx_como="route"` y solo si se piden rutas (AVISA si la capa no tiene líneas). `anchos` (solo .shp, manda sobre lo automático) fija el ancho del campo en el .dbf: `{"CLASE": 50}`, `{"SUP": (12, 4)}`. `decimales` (solo .gpx/.kml/.kmz): decimales de grado, 6 por defecto (~10 cm); FALLA con otro formato. AVISA si una columna de área o longitud ya no cuadra con la geometría (R2; también `Shape_Area`, `SUP_HA`, `Shape_Leng` de ESRI, y en 4326 contra el elipsoide). FALLA si un valor no cabe en `anchos` (el texto cuenta BYTES: una letra acentuada ocupa 2).
+- `guardar(gdf, ruta, gpx_como=None, anchos=None, decimales=None)`: formato por extensión; .csv/.xlsx escribe la tabla con `exportar_tabla` y, si son puntos, sus coordenadas (un multipunto, una fila por punto); de líneas o polígonos solo los atributos, con AVISO; .gpx/.kml/.kmz/.geojson reproyectan a EPSG:4326 (GeoJSON según RFC 7946, sin `crs`: para UTM usa .gpkg). KML/KMZ FALLAN si hay geometrías inválidas (`reparar_geometrias` antes). En .shp los nombres que ArcGIS no admite pasan a letras, dígitos y `_`, y AVISA del texto de más de 254 bytes (el .dbf lo corta). **A GPX no elijas el tipo: lo decide la geometría.** Puntos → waypoints, líneas → track, polígonos → contorno como track. Las entidades sin coordenada se descartan con AVISO; si no queda ninguna, FALLA. Solo viajan los campos del esquema GPX 1.1 (name, cmt, desc, src, sym, type, ele, time; en tracks y rutas, number en vez de sym/ele/time), sin importar mayúsculas; el resto se descarta con AVISO: si importan, guarda en .gpkg o .kml. AVISA si se pasan los límites de importación de Garmin (10 000 puntos por track, 200 por ruta, 500 waypoints). No pases `gpx_como`; solo `gpx_como="route"` y solo si se piden rutas (AVISA si la capa no tiene líneas). `anchos` (solo .shp, manda sobre lo automático) fija el ancho del campo en el .dbf: `{"CLASE": 50}`, `{"SUP": (12, 4)}`. `decimales` (solo .gpx/.kml/.kmz): decimales de grado, 6 por defecto (~10 cm); FALLA con otro formato. AVISA si una columna de área o longitud ya no cuadra con la geometría (R2; también `Shape_Area`, `SUP_HA`, `Shape_Leng` de ESRI, y en 4326 contra el elipsoide). FALLA si un valor no cabe en `anchos` (el texto cuenta BYTES: una letra acentuada ocupa 2).
 - `comprobar_nombres_shp(gdf)` → dict `{columna: motivo}` de las que no sobreviven a un .shp (corte a 10 caracteres, colisión o caracteres que ArcGIS no admite); vacío = pasan. Aviso anticipado, no renombra: elige tú un nombre corto con sentido.
 - `exportar_tabla(gdf, ruta, hoja="Hoja1")`: tabla sin geometría a .csv (UTF-8 con BOM) o .xlsx; para que los puntos lleven X/Y, `guardar`. En .xlsx: pestaña `hoja`, encabezado fijo, ancho por contenido, fechas DD/MM/AAAA. AVISA de área obsoleta como `guardar`.
 - `cargar_waypoints(ruta)`: waypoints GPX con tabla limpia (NAME, LAYER, ELEVATION, time ISO UTC, sym).
@@ -736,7 +728,7 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `repartir_por_cercania(gdf_a, gdf_b, resolucion=1.0, nombres=("A","B"))` → `(gdf_a, gdf_b, conflicto)`: dos capas sin jerarquía; cada pedazo del solape va al núcleo más cercano (empate → A). Una entidad por capa (`disolver` antes). FALLA si la malla pasa de 20 M píxeles: el tope mide el rectángulo envolvente, sube `resolucion` a 2 o 5.
 - `fusionar(capas)`: concatena (CRS de la primera). FALLA si alguna viene en otro CRS (R3).
 - `puntos_a_linea(gdf, campo=None)`: en orden de filas (otro orden: `ordenar_filas` antes, o `cargar_puntos(orden=)`); `campo` = una línea por grupo; ≥2 puntos. Los multipuntos se separan en sus puntos, en orden, y AVISA.
-- `puntos_a_poligono(gdf, campo=None, forma="orden", lado_max=0.0)`: ≥3 puntos; con `campo`, uno por grupo. `forma`: `"orden"` (vértices en orden de filas; AVISA si sale en moño y lo devuelve), `"convexa"` (convex hull, no depende del orden) o `"concava"` (Delaunay erosionado desde el borde: quita los triángulos de borde con algún lado > `lado_max` m; siempre una pieza, sin huecos, con todos los puntos dentro). `lado_max` solo con `"concava"`: 0 = lo más ajustado; ≥ la arista más larga = la convexa. Es un supuesto; imprime la rejilla uniforme `sqrt(area convexa / n)` (de 2 a 4 veces, referencia) y el umbral relativo 0-1 equivalente, que son metros distintos en cada archivo. Con margen `d` después, por encima de `2d` rellena vacíos que el margen no uniría. Con CRS en grados (KML, GPX), la cóncava calcula en el UTM del dato (`detectar_utm`) y devuelve en grados. Los multipuntos se separan en sus puntos y AVISA. FALLA con `lado_max` en otra forma, con CRS en pies para la cóncava, y con las tres formas si los puntos están en línea: ancho medio de la envolvente (2·área/perímetro) < 1 m.
+- `puntos_a_poligono(gdf, campo=None, forma="orden", lado_max=0.0)`: ≥3 puntos; con `campo`, uno por grupo. `forma`: `"orden"` (vértices en orden de filas; AVISA si sale en moño y lo devuelve), `"convexa"` (convex hull, no depende del orden) o `"concava"` (Delaunay erosionado desde el borde: quita los triángulos de borde con algún lado > `lado_max` m; siempre una pieza, sin huecos, con todos los puntos dentro). `lado_max` solo con `"concava"`: 0 = lo más ajustado; ≥ la arista más larga = la convexa. Es un supuesto que se declara; de referencia imprime la rejilla `sqrt(area convexa / n)` (de 2 a 4 veces). Con margen `d` después, por encima de `2d` rellena vacíos que el margen no uniría. Con CRS en grados (KML, GPX), la cóncava calcula en el UTM del dato (`detectar_utm`) y devuelve en grados. Los multipuntos se separan en sus puntos y AVISA. FALLA con `lado_max` en otra forma, con CRS en pies para la cóncava, y con las tres formas si los puntos están en línea: ancho medio de la envolvente (2·área/perímetro) < 1 m.
 - `linea_a_poligono(gdf)`: cierra cada línea en polígono. De una multilínea solo cierra el primer tramo y AVISA. Una geometría nula sigue nula. FALLA si no son líneas, y con toda la capa si alguna línea tiene < 3 vértices: dice cuántas y la primera entidad (no las salta: perdería entidades en silencio). AVISA si alguna línea se cruza y deja un polígono inválido: .shp y .gpkg lo escriben, KML/KMZ FALLAN (`reparar_geometrias` antes).
 - `poligono_a_linea(gdf)`: contorno de cada polígono como línea, con atributos y CRS. Los huecos quedan como partes de una MultiLineString. FALLA si no son polígonos.
 - `crear_cuadro(gdf, margen=0)`: bounding box ampliado `margen`. FALLA con CRS geográfico salvo con margen 0. VER: R4.
