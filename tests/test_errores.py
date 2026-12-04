@@ -6,12 +6,13 @@ import geopandas as gpd
 import numpy as np
 import pytest
 from rasterio.transform import from_origin
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box
 
 import geophis as geo
 
 UTM = 32613
 TF = from_origin(0, 5, 1, 1)
+MONO = Polygon([(0, 0), (10, 10), (10, 0), (0, 10)])  # se cruza a sí mismo
 
 
 @pytest.fixture
@@ -81,13 +82,13 @@ def test_guardar_raster_ruta_mala(tmp_path, nombre):
 
 
 def test_argumentos_cambiados_de_lugar(pol, tif):
-    with pytest.raises(TypeError, match="orden de los argumentos"):
+    with pytest.raises(ValueError, match="orden de los argumentos"):
         geo.guardar_raster(np.ones((5, 5)), TF, UTM, "m.tif")
-    with pytest.raises(TypeError, match="el primero es la capa"):
+    with pytest.raises(ValueError, match="el primero es la capa"):
         geo.guardar("x.shp", pol)
-    with pytest.raises(TypeError, match=r"¿falta geo\.cargar\('a\.shp'\)\?"):
+    with pytest.raises(ValueError, match=r"¿falta geo\.cargar\('a\.shp'\)\?"):
         geo.recortar("a.shp", pol)
-    with pytest.raises(TypeError, match="capa ya cargada"):
+    with pytest.raises(ValueError, match="capa ya cargada"):
         geo.cargar(pol)
 
 
@@ -112,7 +113,7 @@ def test_puntos_a_linea(pol):
 
 
 def test_casos_sueltos(pol, capsys):
-    with pytest.raises(TypeError, match="un número"):
+    with pytest.raises(ValueError, match="un número"):
         geo.zona_de_influencia(pol, "10")
     geo.zona_de_influencia(pol.set_crs(None, allow_override=True), 1)
     assert "no tiene CRS" in capsys.readouterr().out
@@ -120,7 +121,7 @@ def test_casos_sueltos(pol, capsys):
         geo.simplificar(pol, -5)
     with pytest.raises(ValueError, match="2D"):
         geo.calcular_pendiente(np.ones(5), 1)
-    with pytest.raises(TypeError, match="entero de 0 a 255"):
+    with pytest.raises(ValueError, match="entero de 0 a 255"):
         geo.rasterizar(pol, (5, 5), TF, valor="id")
 
 
@@ -159,3 +160,57 @@ def test_linea_a_poligono_con_puntos():
         ValueError, match=r"(?s)debe ser de líneas.*\['Point'\].*Haz: puntos_a_linea"
     ):
         geo.linea_a_poligono(puntos)
+
+
+# Lo que el sondeo de la API entera encontró saliendo en inglés (pandas, shapely,
+# pyproj, numpy). Un caso por causa: si la causa vuelve, vuelve aquí.
+@pytest.mark.parametrize(
+    "llamada, mensaje",
+    [
+        # fila sin coordenada de un CSV (cargar_puntos la deja nula)
+        (lambda p, n: geo.puntos_a_linea(n), r"(?s)sin geometría.*Haz: limpiar_vacias"),
+        # polígono en moño: GEOSException
+        (lambda p, n: geo.recortar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), p),
+         r"(?s)recortar: una geometría no es válida cerca de.*Haz: reparar_geometrias"),
+        # CRS que no existe en una función ráster: CRSError
+        (lambda p, n: geo.poligonizar(np.ones((3, 3), "int32"), TF, 999999),
+         r"poligonizar: el sistema de coordenadas"),
+        # tipo equivocado, ya no AttributeError
+        (lambda p, n: geo.ordenar_filas(p.drop(columns="geometry"), "id"),
+         r"ordenar_filas: `gdf` debe ser una capa .*cargar_puntos"),
+        (lambda p, n: geo.zona_de_influencia(p, float("nan")), r"`distancia` es NaN"),
+        (lambda p, n: geo.cargar_puntos(), r"falta el argumento `ruta`"),
+        (lambda p, n: geo.recortar(p, p, zz=1), r"no tiene el argumento `zz`"),
+        # campo que no existe, ya no KeyError
+        (lambda p, n: geo.sostenimiento_por_clase(p, p, "NOEXISTE", [("A", 0, 10), ("B", 10, 100)], 1),
+         r"no tiene el campo 'NOEXISTE'"),
+        # capa vacía: su caja es NaN
+        (lambda p, n: geo.crear_cuadro(p.iloc[0:0]), r"(?s)gdf está vacía.*Haz:"),
+        # rangos mal formados o vacíos
+        (lambda p, n: geo.reclasificar_rangos(np.ones((3, 3)), [(0, 10)]),
+         r"`rangos` debe ser una lista de tuplas de 3 valores"),
+        (lambda p, n: geo.resolucion_regla(5, 2500, []), r"rangos sin límites"),
+        # ráster que no es 2D
+        (lambda p, n: geo.poligonizar(np.ones(3, "int32"), TF, UTM), r"ráster 2D"),
+        (lambda p, n: geo.limpiar_moteado(np.ones((3, 3)), 2), r"(?s)CLASES enteras.*Haz: reclasificar"),
+    ],
+)
+def test_errores_de_dependencias_salen_en_espanol(pol, llamada, mensaje):
+    nula = gpd.GeoDataFrame(geometry=[Point(0, 0), None, Point(2, 0)], crs=UTM)
+    with pytest.raises(ValueError, match=mensaje):
+        llamada(pol, nula)
+
+
+def test_un_error_que_no_es_del_usuario_sale_tal_cual(monkeypatch):
+    # un defecto de geophis no se disfraza de error del usuario
+    monkeypatch.setattr("geophis.geometria.gpd.clip", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        geo.recortar(gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs=UTM), box(0, 0, 1, 1))
+
+
+def test_carpeta_sin_capas_y_nombre_mal_escrito(tmp_path):
+    (tmp_path / "nota.txt").write_text("x")
+    with pytest.raises(ValueError, match="carpeta sin shapefiles"):
+        geo.cargar(tmp_path)
+    with pytest.raises(AttributeError, match="¿quisiste decir recortar"):
+        geo.recotar

@@ -19,7 +19,9 @@ Uso rápido:
     geo.guardar(hidro, "salida.shp")
 """
 
+import difflib
 import importlib
+import inspect
 import os
 from typing import Any, TYPE_CHECKING
 
@@ -114,6 +116,7 @@ from .geometria import (
     ruta_red,
     isocronas,
 )
+from ._errores import _publica
 from .metrologia import (
     resolucion_regla,
     min_pixeles_umm,
@@ -205,6 +208,12 @@ _DIFERIDAS = {
 }
 _MODULO_DE = {n: m for m, nombres in _DIFERIDAS.items() for n in nombres}
 
+
+def _envolver(obj: Any) -> Any:
+    """Las funciones públicas con la promesa de errores en español (`_errores`)."""
+    return _publica(obj) if inspect.isfunction(obj) else obj
+
+
 # nombre del import -> nombre en pip, cuando no coinciden
 _PAQUETE_PIP = {"skimage": "scikit-image", "PIL": "pillow"}
 
@@ -212,7 +221,9 @@ _PAQUETE_PIP = {"skimage": "scikit-image", "PIL": "pillow"}
 def __getattr__(nombre: str) -> Any:
     modulo = _MODULO_DE.get(nombre)
     if modulo is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {nombre!r}")
+        parecidos = difflib.get_close_matches(nombre, __all__, n=3)
+        pista = f"; ¿quisiste decir {' o '.join(parecidos)}?" if parecidos else ""
+        raise AttributeError(f"geophis no tiene '{nombre}'{pista}")
     try:
         mod = importlib.import_module(f".{modulo}", __name__)
     except ImportError as e:
@@ -227,7 +238,7 @@ def __getattr__(nombre: str) -> Any:
     # Todos los nombres del modulo de una vez, no solo el pedido: importar
     # `geophis.lamina` deja el MODULO en `geophis.lamina` y taparia la funcion
     # `lamina`. Copiarlos aqui la vuelve a poner encima.
-    globals().update({n: getattr(mod, n) for n in _DIFERIDAS[modulo]})
+    globals().update({n: _envolver(getattr(mod, n)) for n in _DIFERIDAS[modulo]})
     return globals()[nombre]
 
 
@@ -482,3 +493,6 @@ MOSTRAR = True
 NUCLEOS = max(1, (getattr(os, "process_cpu_count", os.cpu_count)() or 1) - 1)
 
 __version__ = "2.2.0"
+
+# las ya importadas; las diferidas se envuelven en __getattr__ al cargarse
+globals().update({n: _envolver(globals()[n]) for n in __all__ if n in globals()})

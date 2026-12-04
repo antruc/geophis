@@ -67,7 +67,7 @@ from .metrologia import (
     _redondear_limpio,
 )
 from ._rutas import _exigir_archivo, _exigir_salida, _traducir_errores
-from .proyeccion import _a_crs, _exigir_crs, _exigir_proyectado
+from .proyeccion import _a_crs, _exigir_crs, _exigir_proyectado, _no_vacia, _nulas, _tipos
 from ._salida import _mostrar
 
 FloatArray = npt.NDArray[np.floating[Any]]
@@ -220,6 +220,8 @@ def guardar_raster(
         if len(formas) > 1:
             raise ValueError(f"las bandas tienen formas distintas: {sorted(formas)}")
     arr = np.asarray(arr, dtype=float)
+    if arr.size == 0:
+        raise ValueError(f"el array está vacío (forma {arr.shape}): no hay ráster que guardar")
     if arr.ndim == 2:
         arr = arr[None]
     if arr.ndim != 3:
@@ -272,6 +274,7 @@ def recortar_raster(
     """
     with _abrir_raster(ruta) as src:
         m = _a_crs(mascara, src.crs, "mascara")
+        _no_vacia(m, "mascara")
         geoms = [g.__geo_interface__ for g in m.geometry]
         try:
             # filled=False: rasterio rellena en el dtype del ARCHIVO, y un NaN
@@ -1146,6 +1149,10 @@ def _bounds_cuadro(
         geom_cuadro = (
             unary_union(list(cuadro.geometry)) if hasattr(cuadro, "geometry") else cuadro
         )
+        if not hasattr(geom_cuadro, "intersects"):
+            raise ValueError(
+                f"`cuadro` debe ser una capa o una geometría; llegó {type(cuadro).__name__}"
+            )
         if not geom_cuadro.intersects(_caja(*curvas.total_bounds)):
             raise ValueError("cuadro no intersecta las curvas")
         return geom_cuadro.bounds
@@ -1349,6 +1356,8 @@ def cotas_por_cruce(
     """
     if quiebres.crs is None or curvas.crs is None:
         raise ValueError("las dos capas necesitan CRS para cruzarse")
+    _no_vacia(quiebres, "quiebres")
+    _no_vacia(curvas, "curvas")
     if quiebres.crs != curvas.crs:
         raise ValueError(
             f"quiebres en {quiebres.crs.name} y curvas en {curvas.crs.name}: "
@@ -1468,6 +1477,12 @@ def _preparar_mde(
         raise ValueError(f"'{campo}' no está en curvas")
     if len(curvas) == 0:
         raise ValueError("curvas está vacío")
+    _nulas(curvas, "curvas")
+    if vecinos is not None and vecinos < 3:
+        raise ValueError(
+            f"vecinos={vecinos}: el ajuste local necesita al menos 3 puntos "
+            "(None usa el default del método)"
+        )
     # aqui y no solo en la medicion de lambda: con `resolucion`, `lambda_m` e
     # `intervalo_muestreo` dados a mano nada mide, y en grados salia una
     # pendiente de millones de % sin reventar
@@ -1806,6 +1821,8 @@ def validar_mde(
       (`.groupby("curva")["residual"].mean()`): la curva mala sale con la media
       fuertemente sesgada, sin tener que simbolizar mapas.
     """
+    if semilla is not None and semilla < 0:
+        raise ValueError(f"semilla {semilla} debe ser un entero >= 0")
     if not 0 < porcentaje_reserva < 1:
         raise ValueError(f"porcentaje_reserva {porcentaje_reserva} fuera de (0, 1)")
     (
@@ -1922,7 +1939,18 @@ def extraer_valores(
     """
     if isinstance(puntos, gpd.GeoDataFrame):
         p = _a_crs(puntos, puntos.crs if crs is None else crs, "puntos")
+        _nulas(p, "puntos")
+        if set(_tipos(p)) - {"Point"}:
+            raise ValueError(
+                f"`puntos` debe ser de puntos; trae {_tipos(p)}.\n"
+                "   Haz: entidad_a_punto(capa) o vertices_a_puntos(capa) antes"
+            )
         xy = np.column_stack([p.geometry.x, p.geometry.y])
+    elif isinstance(puntos, (str, PathLike, pd.DataFrame)):
+        raise ValueError(
+            f"`puntos` debe ser una capa de puntos o un array (N, 2); llegó "
+            f"{type(puntos).__name__}" + (": ¿falta geo.cargar(...)?" if not isinstance(puntos, pd.DataFrame) else "")
+        )
     else:
         xy = np.asarray(puntos, dtype=float)
     if xy.ndim != 2 or xy.shape[1] != 2:
@@ -1996,7 +2024,7 @@ def rasterizar(
         cauces), no un paso intermedio.
     """
     if isinstance(valor, bool) or not isinstance(valor, (int, np.integer)):
-        raise TypeError(
+        raise ValueError(
             f"valor debe ser un entero de 0 a 255, no {valor!r}: rasterizar quema un solo valor"
         )
     if not 0 <= valor <= 255:
@@ -2025,6 +2053,14 @@ def combinar_categorias(
     (p. ej. 4 orientaciones → factor 10). Devuelve array int32.
     """
     a, b = np.asarray(a), np.asarray(b)
+    for nombre, x in (("a", a), ("b", b)):
+        if not np.issubdtype(x.dtype, np.integer):
+            raise ValueError(
+                f"`{nombre}` debe ser de clases enteras y llegó {x.dtype}.\n"
+                "   Haz: reclasificar_rangos(arr, rangos) antes"
+            )
+    if a.shape != b.shape:
+        raise ValueError(f"a {a.shape} y b {b.shape} deben tener la misma forma")
     if int(a.min()) < 0 or int(b.min()) < 0:
         raise ValueError(
             "a y b deben ser >= 0 (con negativos, p. ej. nodata -1, los IDs chocan)"
@@ -2056,6 +2092,8 @@ def poligonizar(
     geometrias: list[Any] = []
     valores: list[int] = []
     for geom, val in _shapes(arr, mask=mascara, transform=transform):
+        if val != val:  # NaN: sin dato, no es una clase
+            continue
         codigo = int(val)
         if codigo > 0:
             geometrias.append(shape(geom))
@@ -2113,6 +2151,11 @@ def limpiar_moteado(
     """
     if min_pixeles < 1:
         raise ValueError(f"min_pixeles {min_pixeles} debe ser >= 1")
+    if not np.issubdtype(np.asarray(arr).dtype, np.integer):
+        raise ValueError(
+            f"limpiar_moteado limpia CLASES enteras y llegó un arreglo {np.asarray(arr).dtype}.\n"
+            "   Haz: reclasificar_rangos(arr, rangos) antes"
+        )
     if mascara is not None:
         mascara = np.asarray(mascara).astype(bool)
     if exentos is not None:
@@ -2364,7 +2407,7 @@ def _extremos_ruta(
     if len(puntos) != 2 or not (puntos.geom_type == "Point").all():
         raise ValueError(
             f"`puntos` debe tener exactamente dos puntos (origen, destino); "
-            f"llegaron {len(puntos)} geometrías de tipo {sorted(set(puntos.geom_type))}"
+            f"llegaron {len(puntos)} geometrías de tipo {_tipos(puntos)}"
         )
     xy = puntos.get_coordinates().to_numpy()
     filas, cols, dentro = _celdas(transform, xy, transitable.shape)

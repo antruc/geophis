@@ -31,6 +31,7 @@ from .proyeccion import (
     _exigir_crs,
     _exigir_destino,
     _longitud_m,
+    _no_vacia,
     calcular_coordenadas,
 )
 from ._rutas import _exigir_archivo, _exigir_salida, _traducir_errores
@@ -821,7 +822,7 @@ def guardar(
     reproyectar y quedó obsoleta.
     """
     if not isinstance(gdf, gpd.GeoDataFrame):
-        raise TypeError(
+        raise ValueError(
             f"guardar(capa, ruta): el primero es la capa y llegó {type(gdf).__name__}"
         )
     ext = _exigir_salida(ruta, _EXT_VECTOR | _EXT_TABLA | set(_DRIVERS_GEO), "capa")
@@ -1685,6 +1686,7 @@ def detectar_utm(gdf: gpd.GeoDataFrame) -> int:
     """
     # sin CRS, el error de geopandas no dice qué capa
     _exigir_crs(gdf, "gdf")
+    _no_vacia(gdf, "gdf")
     x0, _, x1, _ = gdf.to_crs(4326).total_bounds
     if int((x0 + 180) // 6) != int((x1 + 180) // 6):
         raise ValueError(

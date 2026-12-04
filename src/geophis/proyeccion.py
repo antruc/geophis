@@ -25,11 +25,40 @@ _UNIDADES_LONGITUD = {"m": 1.0, "km": 1e3}
 _DECIMALES_AREA = 2
 
 
+def _tipos(gdf: gpd.GeoDataFrame) -> list[str]:
+    """Los tipos de geometría para un mensaje; la fila nula cuenta como 'sin geometría'.
+
+    `sorted(set(gdf.geom_type))` truena con una nula (None contra texto), y es
+    justo la fila sin coordenada que deja `cargar_puntos`.
+    """
+    return sorted(set(gdf.geom_type.fillna("sin geometría")))
+
+
+def _nulas(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
+    """Falla si hay geometrías nulas o vacías, con el arreglo."""
+    n = int((gdf.geometry.isna() | gdf.geometry.is_empty).sum())
+    if n:
+        raise ValueError(
+            f"{nombre} tiene {n} entidad(es) sin geometría (una fila sin "
+            "coordenada, o vacía tras un recorte).\n"
+            f"   Haz: limpiar_vacias({nombre}) antes"
+        )
+
+
+def _no_vacia(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
+    """Falla si la capa no tiene entidades: su caja es NaN y lo de después truena en inglés."""
+    if len(gdf) == 0 or bool((gdf.geometry.isna() | gdf.geometry.is_empty).all()):
+        raise ValueError(
+            f"{nombre} está vacía: no tiene ninguna entidad con geometría.\n"
+            "   Haz: revisa el recorte, la selección o el archivo que la dejó vacía"
+        )
+
+
 def _exigir_crs(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
     """Falla claro si no es una capa o no tiene CRS; to_crs sobre None da error feo."""
     if not hasattr(gdf, "crs"):
         pista = f": ¿falta geo.cargar({gdf!r})?" if isinstance(gdf, str) else ""
-        raise TypeError(
+        raise ValueError(
             f"{nombre} debe ser una capa (GeoDataFrame); llegó {type(gdf).__name__}{pista}"
         )
     if gdf.crs is None:

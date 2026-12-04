@@ -77,7 +77,7 @@ def _exigir_tipo_ruta(ruta: Any, que: str) -> None:
         pista = ": es una capa ya cargada, pásala directo a la función que la usa"
     elif type(ruta).__name__ == "Affine":
         pista = ": es el transform, revisa el orden de los argumentos"
-    raise TypeError(f"{que} debe ser texto; llegó {type(ruta).__name__}{pista}")
+    raise ValueError(f"{que} debe ser texto; llegó {type(ruta).__name__}{pista}")
 
 
 def _exigir_archivo(ruta: Any, carpeta_ok: bool = False) -> None:
@@ -95,6 +95,7 @@ def _exigir_archivo(ruta: Any, carpeta_ok: bool = False) -> None:
         return
     if os.path.isdir(ruta):
         if carpeta_ok:
+            _exigir_carpeta_con_capas(ruta)
             return
         raise IsADirectoryError(
             f"'{ruta}' es una carpeta: pasa el archivo de dentro, p. ej. "
@@ -112,6 +113,28 @@ def _exigir_archivo(ruta: Any, carpeta_ok: bool = False) -> None:
     donde = "" if os.path.isabs(ruta) else f" (se buscó en '{absoluta}')"
     detalle = f"; ¿quisiste decir {parecidos}?" if parecidos else ""
     raise FileNotFoundError(f"no existe el archivo '{ruta}'{donde}{detalle}")
+
+
+def _exigir_carpeta_con_capas(ruta: Any) -> None:
+    """Una carpeta se lee como capas (sus .shp, o una .gdb); sin capas sanas, falla claro.
+
+    GDAL abre una carpeta sin .shp como si no hubiera permiso ("Permission
+    denied" en Windows), y una con un .shp roto da un IndexError de pyogrio.
+    """
+    if str(ruta).rstrip("\\/").lower().endswith(".gdb"):
+        return
+    try:
+        sanas = [
+            n for n in os.listdir(ruta)
+            if n.lower().endswith(".shp") and os.path.getsize(os.path.join(ruta, n)) >= 100
+        ]
+    except OSError:
+        sanas = []
+    if not sanas:
+        raise ValueError(
+            f"'{ruta}' es una carpeta sin shapefiles que se puedan leer.\n"
+            f"   Haz: pasa el archivo de dentro, p. ej. os.path.join(r'{ruta}', 'capa.shp')"
+        )
 
 
 def _exigir_salida(ruta: Any, extensiones: Iterable[str], que: str = "el archivo") -> str:

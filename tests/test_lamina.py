@@ -95,7 +95,7 @@ def test_misma_malla_crs_metrico_y_cita_obligatorios(tmp_path):
     )
     with pytest.raises(ValueError, match="metros"):
         geo.lamina([grados], tmp_path / "x.png", cita=None)
-    with pytest.raises(TypeError):
+    with pytest.raises(ValueError, match="falta el argumento `cita`"):
         geo.lamina([a], tmp_path / "x.png")
 
 

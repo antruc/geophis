@@ -53,6 +53,7 @@ from .raster import (
     interpolar_mde,
     rasterizar,
 )
+from .proyeccion import _no_vacia
 from ._salida import _callado, _mostrar
 
 
@@ -232,6 +233,7 @@ def _exigir_mismo_crs(
         raise ValueError(
             f"curvas en {a} y {nombre} en {b}: reproyecta antes, aquí no se alinea nada"
         )
+    _no_vacia(otra, nombre)
 
 
 def raster_distancia(
@@ -1066,6 +1068,8 @@ def histograma_fase(
     if e is None:
         raise ValueError("no se pudo detectar la equidistancia de curvas[campo]")
     ancho_bin = e / 160 if ancho_bin is None else ancho_bin
+    if not ancho_bin > 0:
+        raise ValueError(f"ancho_bin {ancho_bin} debe ser > 0")
     phi_0 = e / 10
 
     nf = int(round(e / 2 / ancho_bin))

@@ -32,6 +32,9 @@ from .proyeccion import (
     _exigir_crs,
     _exigir_proyectado,
     _longitud_m,
+    _no_vacia,
+    _nulas,
+    _tipos,
 )
 from ._salida import _mostrar
 
@@ -193,7 +196,7 @@ def zona_de_influencia(gdf: gpd.GeoDataFrame, distancia: float) -> gpd.GeoDataFr
     distancia. Devuelve una copia; no modifica la capa original.
     """
     if isinstance(distancia, str):
-        raise TypeError(f"distancia debe ser un número, no el texto {distancia!r}")
+        raise ValueError(f"distancia debe ser un número, no el texto {distancia!r}")
     _exigir_no_geografico(gdf, "zona_de_influencia", "la distancia", distancia)
     salida = gdf.copy()
     # `salida.geometry.name` y no el literal "geometry": una capa cuya columna
@@ -698,6 +701,7 @@ def crear_cuadro(gdf: gpd.GeoDataFrame, margen: float = 0) -> gpd.GeoDataFrame:
     GeoDataFrame de una sola entidad, útil como máscara de recorte previo.
     """
     _exigir_no_geografico(gdf, "crear_cuadro", "el margen", margen)
+    _no_vacia(gdf, "gdf")
     minx, miny, maxx, maxy = gdf.total_bounds
     geom = box(minx - margen, miny - margen, maxx + margen, maxy + margen)
     return gpd.GeoDataFrame(geometry=[geom], crs=gdf.crs)
@@ -1081,6 +1085,7 @@ def bloques_ajedrez(zona: gpd.GeoDataFrame, lado: float) -> gpd.GeoDataFrame:
     `col`. Falla con `lado` <= 0 o CRS geográfico.
     """
     _exigir_proyectado(zona, "zona")
+    _no_vacia(zona, "zona")
     if lado <= 0:
         raise ValueError(f"lado {lado} debe ser > 0")
     minx, miny, maxx, maxy = zona.total_bounds
@@ -1832,9 +1837,10 @@ def puntos_sobre_linea(
     if intervalo <= 0:
         raise ValueError(f"intervalo {intervalo} debe ser > 0")
     lineas = separar_multipartes(gdf)
-    tipos = set(lineas.geometry.geom_type) - {"LineString"}
+    _nulas(gdf, "gdf")
+    tipos = set(_tipos(lineas)) - {"LineString"}
     if tipos:
-        raise ValueError(f"puntos_sobre_linea espera líneas; la capa trae {tipos}")
+        raise ValueError(f"puntos_sobre_linea espera líneas; la capa trae {sorted(tipos)}")
     c_cad, c_id = nombre_campo_libre(gdf, "CADENA_M"), nombre_campo_libre(gdf, "ID_LINEA")
     filas: list[int] = []
     cadenas: list[float] = []
@@ -1910,9 +1916,10 @@ def thiessen(puntos: gpd.GeoDataFrame, zona: gpd.GeoDataFrame) -> gpd.GeoDataFra
     _exigir_proyectado(puntos, "puntos")
     if len(puntos) == 0 or len(zona) == 0:
         raise ValueError("thiessen necesita puntos y zona no vacíos")
-    tipos = set(puntos.geometry.geom_type) - {"Point"}
+    _nulas(puntos, "puntos")
+    tipos = set(_tipos(puntos)) - {"Point"}
     if tipos:
-        raise ValueError(f"thiessen espera puntos; la capa trae {tipos}")
+        raise ValueError(f"thiessen espera puntos; la capa trae {sorted(tipos)}")
     duplicados = puntos.geometry.to_wkb().duplicated(keep=False)
     if duplicados.any():
         dup = puntos[duplicados.values]
@@ -1964,9 +1971,14 @@ def partir_por_linea(
     Falla sin CRS o si `lineas` no son líneas.
     """
     lineas = _alinear(poligonos, lineas)
-    tipos = set(lineas.geometry.geom_type) - {"LineString", "MultiLineString"}
+    tipos = set(_tipos(lineas)) - {"LineString", "MultiLineString"}
     if tipos:
-        raise ValueError(f"partir_por_linea espera líneas; `lineas` trae {tipos}")
+        raise ValueError(f"partir_por_linea espera líneas; `lineas` trae {sorted(tipos)}")
+    tipos = set(_tipos(poligonos)) - {"Polygon", "MultiPolygon"}
+    if tipos:
+        raise ValueError(
+            f"partir_por_linea parte polígonos; `poligonos` trae {sorted(tipos)}"
+        )
     if len(poligonos) == 0 or len(lineas) == 0:
         return poligonos.copy()
     col_geom = poligonos.geometry.name
@@ -2563,6 +2575,7 @@ class _Red:
 def _exigir_puntos(puntos: gpd.GeoDataFrame, nombre: str, cuantos: int | None) -> None:
     """Capa de puntos con CRS; con `cuantos`, exactamente esa cantidad."""
     _exigir_crs(puntos, nombre)
+    _nulas(puntos, nombre)
     solo_puntos = len(puntos) and (puntos.geom_type == "Point").all()
     if not solo_puntos or (cuantos is not None and len(puntos) != cuantos):
         que = f"exactamente {cuantos} puntos" if cuantos else "al menos un punto"
@@ -2570,7 +2583,7 @@ def _exigir_puntos(puntos: gpd.GeoDataFrame, nombre: str, cuantos: int | None) -
             que += " sueltos, no multipuntos (varios puntos en una fila)"
         raise ValueError(
             f"`{nombre}` debe tener {que}; llegaron {len(puntos)} geometrías de "
-            f"tipo {sorted(set(puntos.geom_type))}"
+            f"tipo {_tipos(puntos)}"
         )
 
 

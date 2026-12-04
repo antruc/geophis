@@ -306,6 +306,16 @@ Se revisó cada formato que escribe `guardar` contra el estándar y contra lo qu
 
 Se decide por `x`/`y`, no por la extensión: `cargar("wkt.csv", crs=...)` ya abre un CSV con columna WKT, y mandar todo .csv a `cargar_puntos` lo rompería. `transformar` es una función y no un nombre (`geometria="puntos_a_linea"`) para que geophis no tenga que conocer el menú de nadie.
 
+### Errores en español en toda la API (2.2.1)
+
+Un sondeo llamó a las 150 funciones públicas con entradas malas pero comunes (capa vacía, fila sin coordenada, polígono en moño, CRS que no existe, campo que no está, NaN, ráster 1D, "10" donde va 10) y encontró 800 combinaciones que salían en inglés, en 112 funciones (contando las de un argumento del tipo equivocado); después del arreglo, ninguna: `TypeError` de pandas, `GEOSException` de shapely, `CRSError` de pyproj, `KeyError` sin texto. Una era peor que inglés: la fila sin coordenada que deja `cargar_puntos` rompía el propio mensaje en español de `puntos_a_linea` (`sorted` de un tipo nulo contra texto), y en Nahual salía como fallo interno.
+
+- **Se arregla en un solo punto.** `__init__` envuelve cada función pública (`_errores._publica`). La envoltura no hace nada mientras la función funciona; cuando escapa una excepción que no salió de un `raise` de geophis, busca la causa en los argumentos (contra la firma) y en la clase del error, y la relanza como `ValueError` con la función delante. Validar caso por caso eran cerca de cien guardas repartidas, y la siguiente función nueva habría nacido sin ellas.
+- **Solo al fallar**, salvo el NaN. La llamada que funciona no paga nada, y el mensaje propio de cada función, más preciso, sigue saliendo primero. El NaN se revisa antes porque muchas veces no truena: un buffer de NaN da una geometría vacía y nada avisa.
+- **Lo que no se reconoce sale tal cual.** Convertir cualquier excepción en `ValueError` escondería los defectos de geophis detrás de un "error del usuario". Un error en inglés que quede es un defecto y se corrige donde nace.
+- **Los `TypeError` propios pasan a `ValueError`.** Eran en español, pero la promesa (y Nahual, que atrapa `ValueError`) dice `ValueError`. Los de archivo siguen siendo `OSError` y los de red `RuntimeError`.
+- **Lo que la envoltura no puede saber va en la función**: geometrías nulas (`_nulas`, con `Haz: limpiar_vacias`), capa vacía (`_no_vacia`), carpeta sin shapefiles (GDAL decía "Permission denied"), clases enteras en `limpiar_moteado` y `combinar_categorias`, y ceros que dividen.
+
 ## 8. Rutas
 
 - **A pie, el costo es por paso y con dirección.** Con una pendiente por píxel, caminar a media ladera se cobra como subir de frente (unas 4 veces de más en una ladera de 45 %). Con la pendiente de cada paso, en un predio real la ruta tardó entre 9 y 22 % menos y se separó hasta 1.3 km. Velocidad de Tobler; fuera de camino, 3/5. Ocupa unos 550 bytes por píxel.

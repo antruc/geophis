@@ -659,6 +659,8 @@ No hace teledetección clasificada, ni geocodificación, ni se conecta con SIG d
 
 Plantilla de cada entrada: firma → qué devuelve. Qué hace. **TRAMPA** lo que muerde en silencio, **AVISA** lo que imprime siempre, **FALLA** cuándo levanta error, **VER** la regla o receta que la usa.
 
+Todo FALLA sale en español: `ValueError` para datos y argumentos, `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red. Lo que nace en pandas, shapely o pyproj llega traducido y con la función delante (`recortar: una geometría no es válida cerca de (5, 5)...`); un argumento que falta, sobra o es del tipo equivocado, un NaN o un ráster que no es 2D, igual. Un error en inglés es un defecto de geophis: repórtalo con la consola entera.
+
 ### archivo.py: E/S de capas
 
 **Qué formatos se leen.** `cargar` lee con GDAL (pyogrio) cualquier formato vectorial que GDAL abra; esta tabla es lo probado. Un KML o KMZ se carga DIRECTO, sin convertir antes.

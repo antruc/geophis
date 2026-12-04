@@ -131,6 +131,8 @@ def _p_max(rangos: list[tuple[Any, float, float]]) -> float:
     (`>100`, con `inf` de tope) aporta su limite inferior.
     """
     finitos = [v for _, mn, mx in rangos for v in (mn, mx) if math.isfinite(v)]
+    if not finitos:
+        raise ValueError(f"rangos sin límites numéricos: {rangos}; van (etiqueta, desde, hasta)")
     p = max(finitos) / 100
     if p <= 0:
         raise ValueError(f"rangos sin límite de pendiente positivo: {rangos}")
@@ -289,6 +291,8 @@ def resolucion_regla(
       se mira después, con `pendiente_espuria_pct` y el mapa delante.
     - Se evalúa en UN punto, el techo que manda, no en todo el rango de `h`.
     """
+    if not (equidistancia > 0 and umm_m2 > 0):
+        raise ValueError(f"equidistancia {equidistancia} y umm_m2 {umm_m2} deben ser > 0")
     p_max = _p_max(rangos)
     w = equidistancia / p_max if ancho_medido is None else ancho_medido
     cotas = {

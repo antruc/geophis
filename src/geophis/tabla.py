@@ -19,6 +19,7 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from shapely.geometry.base import BaseGeometry
 
 from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_tabla, _ordenar
 from ._rutas import _exigir_archivo, _traducir_errores
@@ -99,8 +100,14 @@ def seleccionar_por_ubicacion(
         otro = _a_crs(otro, gdf.crs, "otro")
         otro_g = gpd.GeoDataFrame(geometry=otro.geometry.reset_index(drop=True))
         otro_g = otro_g.set_crs(gdf.crs, allow_override=True)
-    else:
+    elif isinstance(otro, BaseGeometry):
         otro_g = gpd.GeoDataFrame(geometry=[otro], crs=gdf.crs)
+    else:
+        pista = f": ¿falta geo.cargar({str(otro)!r})?" if isinstance(otro, (str, PathLike)) else ""
+        raise ValueError(
+            f"`otro` debe ser una capa o una geometría de shapely; llegó "
+            f"{type(otro).__name__}{pista}"
+        )
     if distancia < 0:
         raise ValueError(f"distancia debe ser >= 0, no {distancia}")
     if distancia:
@@ -158,6 +165,11 @@ def estadisticas_de_resumen(
     cuadrando con la geometría, porque sumar una columna obsoleta es la forma
     más directa de publicar una superficie que ya no existe.
     """
+    for nombre, v in (("por", por), ("campos", campos)):
+        if v is not None and not isinstance(v, (str, list, tuple, dict)):
+            raise ValueError(
+                f"`{nombre}` debe ser un nombre de campo o una lista de ellos; llegó {v!r}"
+            )
     claves = [] if por is None else ([por] if isinstance(por, str) else list(por))
 
     if campos is None:

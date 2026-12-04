@@ -320,7 +320,7 @@ def lamina(
     `paneles` sale de `panel_rgb`, `panel_continuo` y `panel_clases`. `cita` no
     tiene default a proposito: con Sentinel-2 va `cita_sentinel2(informe)` (la
     licencia la exige); con datos propios, `cita=None` y la lamina sale sin
-    linea de cita. Olvidarla levanta `TypeError`.
+    linea de cita. Olvidarla FALLA en español (`ValueError`).
 
     Devuelve dict: `ruta`, `ancho`, `alto`, `escala_m` (la barra de escala),
     `escala_px` y `paneles`, una fila por panel con `titulo`, `estirado`

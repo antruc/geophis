@@ -124,7 +124,7 @@ Scripts completos en [`ejemplos/`](https://github.com/antruc/geophis/tree/main/e
 - Distancias y márgenes en unidades del CRS activo; usar UTM para metros. `zona_de_influencia` y `crear_cuadro` fallan con un CRS en grados si la distancia o el margen no son 0. Lo que mide en metros sin decirlo en la firma falla con un CRS en grados o en pies
 - Las funciones que devuelven capa trabajan sobre una copia y no mutan la entrada. Excepción: `reproyectar` devuelve la misma capa si ya está en el CRS pedido
 - `recortar`, `intersecar`, `borrar` y `union_espacial` alinean el CRS solos, reproyectando el segundo argumento. `fusionar` no lo hace, a propósito
-- Avisos y reportes por consola con `print`; los errores con `raise ValueError` de mensaje claro
+- Avisos y reportes por consola con `print`; los errores en español con mensaje claro: `ValueError` para datos y argumentos (también los que nacen en pandas, shapely o pyproj, que geophis traduce), `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red
 
 El detalle de cada convención, con la medición que la justifica, está en [`docs/DECISIONES.md`](https://github.com/antruc/geophis/blob/main/docs/DECISIONES.md)
 
