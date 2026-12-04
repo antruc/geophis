@@ -60,7 +60,7 @@ from .tabla import (
     ordenar_filas,
     crear_capa,
 )
-from .proyeccion import reproyectar
+from .proyeccion import calcular_coordenadas, reproyectar
 from .geometria import (
     nombre_campo_libre,
     recortar,
@@ -105,7 +105,6 @@ from .geometria import (
     thiessen,
     partir_por_linea,
     calcular_longitud,
-    calcular_coordenadas,
     medir_geodesico,
     simplificar,
     cerrar_microhuecos,

@@ -14,8 +14,8 @@ import geophis as geo
 |---|---|
 | [`cargar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Lee capa vectorial (.shp/.gpkg/.geojson/.kml/.kmz/.gpx/.dxf/.gdb...; tabla de formatos en GEOPHIS.md) → GeoDataFrame; `crs=` asigna el CRS si el archivo no lo trae |
 | [`cargar_puntos`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Puntos desde CSV/Excel a GeoDataFrame; `epsg` fija el CRS y es obligatorio |
-| [`convertir`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | `cargar`+`guardar` en una línea |
-| [`guardar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Formato por extensión. .gpx/.kml/.kmz/.geojson reproyecta a EPSG:4326 automáticamente (GeoJSON: RFC 7946; para UTM usa .gpkg); `decimales=` en esos formatos (6 por defecto); en .gpx la geometría decide waypoint o track (no pases `gpx_como`); `anchos=` fija el ancho de campo en .shp |
+| [`convertir`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | `cargar`+`guardar` en una línea; lee tablas X/Y y aplica `transformar` entre ambos |
+| [`guardar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Formato por extensión. .csv/.xlsx escribe la tabla con X/Y si son puntos (de líneas o polígonos, solo atributos). .gpx/.kml/.kmz/.geojson reproyecta a EPSG:4326 automáticamente (GeoJSON: RFC 7946; para UTM usa .gpkg); `decimales=` en esos formatos (6 por defecto); en .gpx la geometría decide waypoint o track (no pases `gpx_como`); `anchos=` fija el ancho de campo en .shp |
 | [`comprobar_nombres_shp`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict `{columna: motivo}` con las columnas que NO sobreviven a un `.shp`; vacío = todas pasan |
 | [`exportar_tabla`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Tabla de atributos sin geometría a `.csv`/`.xlsx`; en .xlsx con `hoja=`, encabezado fijo, anchos y fechas DD/MM/AAAA |
 | [`cargar_waypoints`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Waypoints GPX con tabla limpia (NAME, LAYER, ELEVATION, time ISO UTC, sym) |

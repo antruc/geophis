@@ -19,6 +19,11 @@ _TOL_DATUM_M = 1.0
 _UNIDADES_AREA = {"m2": 1.0, "ha": 1e4, "km2": 1e6}
 _UNIDADES_LONGITUD = {"m": 1.0, "km": 1e3}
 
+# Decimales con que se reportan superficies y longitudes. 2 basta para el uso
+# forestal/catastral (0.01 ha = 100 m²) y evita el falso detalle de 4.
+# Aquí porque `calcular_coordenadas` lo usa y `guardar` la llama.
+_DECIMALES_AREA = 2
+
 
 def _exigir_crs(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
     """Falla claro si no es una capa o no tiene CRS; to_crs sobre None da error feo."""
@@ -219,3 +224,76 @@ def _longitud_m(gdf: gpd.GeoDataFrame, geodesica: bool = False) -> pd.Series:
         index=gdf.index,
         dtype=float,
     )
+
+
+def _gms(valor: float, decimales: int, positivo: str, negativo: str) -> str | None:
+    """Grados decimales -> `20°32'29.44" N`. NaN (punto vacío) -> None."""
+    if pd.isna(valor):
+        return None
+    # En enteros de 1/10**decimales de segundo: redondear al final daría 60.00".
+    escala = 10**decimales
+    n = round(abs(valor) * 3600 * escala)
+    grados, resto = divmod(n, 3600 * escala)
+    minutos, seg = divmod(resto, 60 * escala)
+    letra = positivo if valor >= 0 else negativo
+    ancho = 3 + decimales if decimales else 2  # "05.30" o "05": cero a la izquierda
+    return f"{grados}°{minutos:02d}'{seg / escala:0{ancho}.{decimales}f}\" {letra}"
+
+
+def calcular_coordenadas(
+    gdf: gpd.GeoDataFrame,
+    crs: Any = None,
+    formato: str = "decimal",
+    decimales: int | None = None,
+) -> gpd.GeoDataFrame:
+    """Añade las coordenadas de cada punto como columnas, en el `crs` pedido.
+
+    `crs`: el sistema en que se EXPRESAN, sin mover la geometría; sin él, el de
+    la capa. Geográfico -> `LAT` y `LON`; proyectado -> `X` y `Y`.
+    `formato`: "decimal" (números; `decimales` por defecto 6 en grados, que es
+    ~0.1 m, y 2 en metros) o "gms" (texto `20°32'29.44" N` en `LAT_GMS` y
+    `LON_GMS`; `decimales` de los segundos, 2 por defecto, ~0.3 m). "gms" solo
+    con CRS geográfico. Hemisferios N/S y E/O. Devuelve copia.
+
+    Solo puntos: de una línea o un polígono habría que elegir qué punto, y eso
+    es `entidad_a_punto` (centroide o punto interior), no algo que decidir aquí.
+
+    En `.shp`, `°` ocupa 2 bytes en el .dbf: cuenta con ello si fijas `anchos`.
+    """
+    if formato not in ("decimal", "gms"):
+        raise ValueError(f"formato '{formato}': usa 'decimal' o 'gms'")
+    _exigir_crs(gdf, "gdf")
+    tipos = set(gdf.geom_type.dropna())
+    # una fila con varios puntos no tiene UNA coordenada; el centroide de
+    # entidad_a_punto daría un sitio donde no hay ningún punto
+    if "MultiPoint" in tipos:
+        raise ValueError(
+            "la capa tiene multipuntos (varios puntos en una fila) y cada fila "
+            "lleva una sola coordenada: separa antes los puntos.\n"
+            "   Haz: separar_multipartes(gdf)"
+        )
+    if tipos - {"Point"}:
+        raise ValueError(
+            f"solo se calculan coordenadas de puntos y la capa trae {sorted(tipos)}: "
+            "convierte antes cada entidad en un punto.\n"
+            "   Haz: entidad_a_punto(gdf)"
+        )
+    destino = _a_crs(gdf, crs if crs is not None else gdf.crs, "gdf")
+    geografico = destino.crs.is_geographic
+    x, y = destino.geometry.x, destino.geometry.y
+    salida = gdf.copy()
+    if formato == "gms":
+        if not geografico:
+            raise ValueError(
+                f"'gms' es para grados y {destino.crs} es proyectado.\n   Haz: crs=4326"
+            )
+        d = 2 if decimales is None else decimales
+        salida["LAT_GMS"] = [_gms(v, d, "N", "S") for v in y]
+        salida["LON_GMS"] = [_gms(v, d, "E", "O") for v in x]
+    elif geografico:
+        d = 6 if decimales is None else decimales
+        salida["LAT"], salida["LON"] = y.round(d), x.round(d)
+    else:
+        d = _DECIMALES_AREA if decimales is None else decimales
+        salida["X"], salida["Y"] = x.round(d), y.round(d)
+    return salida

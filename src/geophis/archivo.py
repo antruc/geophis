@@ -9,7 +9,7 @@ import tempfile
 import unicodedata
 import warnings
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from os import PathLike
 from typing import Any
@@ -31,6 +31,7 @@ from .proyeccion import (
     _exigir_crs,
     _exigir_destino,
     _longitud_m,
+    calcular_coordenadas,
 )
 from ._rutas import _exigir_archivo, _exigir_salida, _traducir_errores
 from ._salida import _callado, _mostrar
@@ -56,13 +57,12 @@ _EXT_VECTOR = {
     ".gml",
     ".dxf",
     ".tab",
-    ".csv",
 }
 
 # Esquema fijo del driver DXF de GDAL: otra columna no se puede escribir.
 _CAMPOS_DXF = {"Layer", "PaperSpace", "SubClasses", "Linetype", "EntityHandle", "Text"}
 
-# Formatos de tabla: solo atributos, sin geometría.
+# Formatos de tabla: atributos, y en `guardar` las coordenadas si son puntos.
 _EXT_TABLA = {".csv", ".xlsx"}
 
 # Columnas que guardan área (calcular_superficie y sus recortes SHP a 10 chars).
@@ -386,7 +386,9 @@ def cargar_puntos(
     if orden is not None:
         if orden not in df.columns:
             raise ValueError(f"el archivo no tiene la columna de orden '{orden}'")
-        df = df.sort_values(orden)
+        # estable: en un empate se respeta el orden del archivo, que es el de
+        # los vértices si luego se unen en línea
+        df = df.sort_values(orden, kind="stable")
     gdf = gpd.GeoDataFrame(
         df,
         geometry=gpd.points_from_xy(df[x], df[y]),
@@ -761,6 +763,11 @@ def guardar(
         geo.guardar(geo.cargar("ruta.shp"), "ruta.gpx")              # SHP -> GPX
         geo.guardar(geo.cargar("nueva.gpx", capa="tracks"), "x.shp") # GPX -> SHP
 
+    En .csv/.xlsx escribe la tabla de atributos con `exportar_tabla`. Si la
+    capa es de puntos añade sus coordenadas (`calcular_coordenadas`: X/Y o
+    LAT/LON), un multipunto en una fila por punto. De líneas o polígonos solo
+    van los atributos, con aviso.
+
     Parámetros
     ----------
     gpx_como : None | "track" | "route"
@@ -796,12 +803,16 @@ def guardar(
         raise TypeError(
             f"guardar(capa, ruta): el primero es la capa y llegó {type(gdf).__name__}"
         )
-    ext = _exigir_salida(ruta, _EXT_VECTOR | set(_DRIVERS_GEO), "capa")
+    ext = _exigir_salida(ruta, _EXT_VECTOR | _EXT_TABLA | set(_DRIVERS_GEO), "capa")
     if decimales is not None and ext not in _DRIVERS_GEO:
         raise ValueError(
             f"guardar: decimales= solo aplica a {sorted(_DRIVERS_GEO)} (lon/lat); "
             f"'{ext}' guarda la coordenada completa"
         )
+    if ext in _EXT_TABLA:
+        if anchos:
+            _validar_anchos(gdf, anchos, ext)  # falla: solo .shp
+        return _guardar_tabla(gdf, ruta)
     if len(gdf) == 0:
         print(f"Aviso guardar: capa vacía en '{ruta}'")
     _avisar_medida_obsoleta(gdf, "guardar")
@@ -892,6 +903,33 @@ def guardar(
     if _mostrar():
         print(f"guardar: '{ruta}' {len(gdf)} entidades")
     return ruta
+
+
+def _guardar_tabla(
+    gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]
+) -> str | PathLike[str]:
+    """Capa a .csv o .xlsx: los puntos llevan sus coordenadas, el resto solo atributos.
+
+    Una fila lleva una sola coordenada, así que un multipunto sale en una fila
+    por punto. Las filas sin geometría no cuentan para decidir si son puntos
+    (`cargar_puntos` las deja nulas) y salen con la coordenada vacía.
+    """
+    tipos = set(gdf.geom_type.dropna())
+    if tipos and tipos <= {"Point", "MultiPoint"}:
+        if "MultiPoint" in tipos:
+            # `explode` (separar_multipartes) tira las filas sin geometría: se
+            # parten solo las otras y el índice devuelve cada fila a su sitio
+            con = gdf.geometry.notna()
+            gdf = pd.concat([gdf[con].explode(index_parts=False), gdf[~con]])
+            gdf = gdf.sort_index(kind="stable").reset_index(drop=True)
+        gdf = calcular_coordenadas(gdf)
+    elif tipos:
+        print(
+            f"Aviso guardar: la tabla lleva solo los atributos; la forma de "
+            f"{sorted(tipos)} no se guarda.\n"
+            "   Haz: entidad_a_punto(gdf) o vertices_a_puntos(gdf) para tener coordenadas"
+        )
+    return exportar_tabla(gdf, ruta)
 
 
 # Esquema GPX 1.1 que GDAL escribe sin <extensions>: lo que lee cualquier GPS.
@@ -1234,22 +1272,43 @@ def convertir(
     salida: str | PathLike[str],
     capa: str | None = None,
     gpx_como: str | None = None,
+    *,
+    x: str | None = None,
+    y: str | None = None,
+    crs: Any = None,
+    transformar: Callable[[gpd.GeoDataFrame], gpd.GeoDataFrame] | None = None,
 ) -> str | PathLike[str]:
     """Convierte un archivo vectorial de un formato a otro (cargar + guardar).
 
         geo.convertir("ruta.shp", "ruta.gpx")     # SHP -> GPX
         geo.convertir("nueva.gpx", "nueva.shp")   # GPX -> SHP
         geo.convertir("predio.shp", "predio.kmz") # SHP -> KMZ
+        geo.convertir("p.csv", "p.kmz", x="este", y="norte", crs=32613)
+        geo.convertir("p.csv", "l.shp", x="X", y="Y", crs=32613,
+                      transformar=geo.puntos_a_linea)
 
-    Si la entrada es GPX y no se indica `capa`, elige automáticamente la que
-    trae datos: un GPX de solo tracks leído "a secas" sale vacío porque la
-    capa por defecto es waypoints. `gpx_como`: ver `guardar` (normalmente no
-    se pasa; la geometría decide waypoints o track).
+    El lector lo elige la entrada:
+
+    - con `x` o `y`, `cargar_puntos` (CSV o Excel con columnas de
+      coordenadas); `crs` es el de esas columnas y es obligatorio. Un CSV
+      sin `x`/`y` va por `cargar`, que lee una columna WKT.
+    - .gpx, `cargar_gpx`: sin `capa` elige la que trae datos (un GPX de solo
+      tracks leído "a secas" sale vacío porque la capa por defecto es
+      waypoints).
+    - el resto, `cargar` con `capa` y `crs` (el CRS que el archivo no trae).
+
+    `transformar(gdf) -> gdf` se aplica entre cargar y guardar: cambio de
+    geometría, orden, filtro. La salida .csv/.xlsx lleva X/Y si son puntos
+    (ver `guardar`). `gpx_como`: ver `guardar` (normalmente no se pasa).
     """
-    if str(entrada).lower().endswith(".gpx"):
+    if x or y:
+        gdf = cargar_puntos(entrada, x or "x", y or "y", epsg=crs)
+    elif str(entrada).lower().endswith(".gpx"):
         gdf = cargar_gpx(entrada, capa)
     else:
-        gdf = cargar(entrada, capa=capa)
+        gdf = cargar(entrada, capa=capa, crs=crs)
+    if transformar is not None:
+        gdf = transformar(gdf)
     return guardar(gdf, salida, gpx_como=gpx_como)
 
 

@@ -8,6 +8,8 @@ tu build de GDAL no trae el driver LIBKML: sirve de verificación.
 import os
 
 import geopandas as gpd
+import pandas as pd
+import pytest
 from shapely.geometry import LineString, MultiPoint, Point
 
 import geophis as geo
@@ -201,3 +203,47 @@ def test_convertir_pasa_capa(tmp_path, gdf):
     geo.guardar(gdf(_LINEA_UTM), gpx)  # escribe tracks
     geo.convertir(gpx, tmp_path / "t.geojson", capa="tracks")
     assert (tmp_path / "t.geojson").exists()
+
+
+def test_convertir_tabla_xy_con_transformar(tmp_path):
+    # x/y eligen cargar_puntos; transformar va entre cargar y guardar
+    csv = tmp_path / "p.csv"
+    pd.DataFrame(
+        {"X": [300000, 300100, 300200], "Y": [2600000, 2600100, 2600000]}
+    ).to_csv(csv, index=False)
+    shp = tmp_path / "l.shp"
+    geo.convertir(csv, shp, x="X", y="Y", crs=32613, transformar=geo.puntos_a_linea)
+    r = geo.cargar(shp)
+    assert list(r.geom_type) == ["LineString"] and r.crs.to_epsg() == 32613
+    with pytest.raises(ValueError, match="falta el sistema de coordenadas"):
+        geo.convertir(csv, shp, x="X", y="Y")
+
+
+def test_guardar_tabla_puntos_con_xy_y_lineas_solo_atributos(tmp_path, gdf, capsys):
+    mp = gdf(
+        MultiPoint([(300000, 2600000), (300100, 2600100)]), _PUNTO_UTM, None, id=[1, 2, 3]
+    )
+    t = pd.read_csv(geo.guardar(mp, tmp_path / "s.csv"))
+    # un multipunto sale en una fila por punto; la fila sin geometría no quita X/Y
+    assert list(t["id"]) == [1, 1, 2, 3]
+    assert list(t["X"][:3]) == [300000, 300100, 300000] and t["X"].isna().iloc[3]
+    assert list(pd.read_excel(geo.guardar(mp, tmp_path / "s.xlsx")).columns) == [
+        "id",
+        "X",
+        "Y",
+    ]
+
+    lin = gdf(_LINEA_UTM, id=[7])
+    assert list(pd.read_csv(geo.guardar(lin, tmp_path / "l.csv")).columns) == ["id"]
+    assert "solo los atributos" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="solo aplica a .shp"):
+        geo.guardar(lin, tmp_path / "l.csv", anchos={"id": 5})
+
+
+def test_cargar_puntos_orden_estable(tmp_path):
+    csv = tmp_path / "p.csv"
+    # con quicksort (el de pandas) los empates de k salen desordenados
+    k = [i % 3 for i in range(20)]
+    pd.DataFrame({"x": range(20), "y": [0] * 20, "k": k}).to_csv(csv, index=False)
+    esperado = sorted(range(20), key=lambda i: k[i])  # sorted de Python es estable
+    assert list(geo.cargar_puntos(csv, epsg=32613, orden="k")["x"]) == esperado
