@@ -659,7 +659,7 @@ No hace teledetección clasificada, ni geocodificación, ni se conecta con SIG d
 
 Plantilla de cada entrada: firma → qué devuelve. Qué hace. **TRAMPA** lo que muerde en silencio, **AVISA** lo que imprime siempre, **FALLA** cuándo levanta error, **VER** la regla o receta que la usa.
 
-Todo FALLA sale en español: `ValueError` para datos y argumentos, `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red. Lo que nace en pandas, shapely o pyproj llega traducido y con la función delante (`recortar: una geometría no es válida cerca de (5, 5)...`); un argumento que falta, sobra o es del tipo equivocado, un NaN o un ráster que no es 2D, igual. Un error en inglés es un defecto de geophis: repórtalo con la consola entera.
+Todo FALLA sale en español: `ValueError` para datos y argumentos, `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red. Lo que nace en pandas, shapely o pyproj llega traducido y con la función delante (`recortar: una geometría no es válida cerca de (5, 5)...`); un argumento que falta, sobra o es del tipo equivocado, un NaN o un ráster que no es 2D, igual. El traceback muestra solo el mensaje en español; el error original de la dependencia queda en `e.original` (`except ValueError as e: print(e.original)`). Un error en inglés es un defecto de geophis: repórtalo con la consola entera.
 
 ### archivo.py: E/S de capas
 

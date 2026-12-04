@@ -1,6 +1,7 @@
 """Los errores comunes salen en español y dicen qué hacer, no el texto de GDAL."""
 
 import os
+import traceback
 
 import geopandas as gpd
 import numpy as np
@@ -214,3 +215,23 @@ def test_carpeta_sin_capas_y_nombre_mal_escrito(tmp_path):
         geo.cargar(tmp_path)
     with pytest.raises(AttributeError, match="¿quisiste decir recortar"):
         geo.recotar
+
+
+@pytest.mark.parametrize(
+    "llamada, original",
+    [
+        # traducido por la envoltura (shapely)
+        (lambda: geo.recortar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), box(0, 0, 5, 5)),
+         "GEOSException"),
+        # traducido dentro de la función con `raise ... from e` (pyproj)
+        (lambda: geo.reproyectar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), 999999), "CRSError"),
+    ],
+)
+def test_la_consola_no_muestra_el_error_en_ingles(llamada, original):
+    # sin esto, el traceback imprime primero "GEOSException: TopologyException..."
+    # y después el mensaje en español
+    with pytest.raises(ValueError) as info:
+        llamada()
+    consola = "".join(traceback.format_exception(info.value))
+    assert f"{original}:" not in consola and "direct cause" not in consola
+    assert type(info.value.original).__name__ == original  # quien depura lo tiene

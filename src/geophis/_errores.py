@@ -282,11 +282,32 @@ def _publica(fn: Callable[..., Any]) -> Callable[..., Any]:
         try:
             return fn(*args, **kw)
         except Exception as e:
-            if _es_propia(e) or isinstance(e, MemoryError):
+            if isinstance(e, MemoryError):
+                raise
+            if _es_propia(e):
+                _guardar_original(e)
                 raise
             motivo = _argumento_malo(fn.__name__, firma, args, kw) or _por_clase(e, args, kw)
             if motivo is None:
                 raise
-            raise ValueError(f"{fn.__name__}: {motivo}") from e
+            traducido = ValueError(f"{fn.__name__}: {motivo}")
+            traducido.original = e  # type: ignore[attr-defined]
+            raise traducido from None
 
     return llamada
+
+
+def _guardar_original(e: BaseException) -> None:
+    """Quita de la consola el error en inglés que causó uno en español; queda en `e.original`.
+
+    Con `raise ... from e`, o un `raise` dentro de un `except`, Python imprime
+    primero el error original (`GEOSException: TopologyException...`) y luego
+    el traducido: el usuario lee inglés antes que español. Se guarda para quien
+    depura, que lo necesita.
+    """
+    original = e.__cause__ or (None if e.__suppress_context__ else e.__context__)
+    if original is None:
+        return
+    e.original = original  # type: ignore[attr-defined]
+    e.__cause__ = None
+    e.__suppress_context__ = True
