@@ -26,6 +26,7 @@ import linecache
 import math
 import os
 import re
+import sys
 import types
 import typing
 from collections.abc import Callable, Iterable, Mapping
@@ -286,6 +287,7 @@ def _publica(fn: Callable[..., Any]) -> Callable[..., Any]:
                 raise
             if _es_propia(e):
                 _guardar_original(e)
+                _prefijar(e, fn.__name__)
                 raise
             motivo = _argumento_malo(fn.__name__, firma, args, kw) or _por_clase(e, args, kw)
             if motivo is None:
@@ -295,6 +297,23 @@ def _publica(fn: Callable[..., Any]) -> Callable[..., Any]:
             raise traducido from None
 
     return llamada
+
+
+def _prefijar(e: BaseException, funcion: str) -> None:
+    """Todo error lleva delante la función que llamó el usuario: `recortar: ...`.
+
+    Así una interfaz lo quita con una sola regla. Los ayudantes compartidos
+    (`_nulas`, `_exigir_crs`...) no saben desde qué función se les llamó; aquí
+    sí se sabe. Si el mensaje ya empieza por una función pública (`guardar: `
+    dentro de `convertir`), se deja: dice dónde falló.
+    """
+    if len(e.args) != 1 or not isinstance(e.args[0], str):
+        return
+    primera = e.args[0].split(": ", 1)[0]
+    publicas = getattr(sys.modules.get("geophis"), "__all__", ())
+    if primera in publicas:
+        return
+    e.args = (f"{funcion}: {e.args[0]}",)
 
 
 def _guardar_original(e: BaseException) -> None:

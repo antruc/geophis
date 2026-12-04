@@ -408,7 +408,7 @@ def test_ordenar_filas_estable_y_falla_en_espanol_con_campo_mezclado():
     )
 
     mixta = gpd.GeoDataFrame({"k": [7, "A", None]}, geometry=[Point(0, 0)] * 3, crs=32613)
-    with pytest.raises(ValueError, match=r"\['k'\] mezcla números y texto"):
+    with pytest.raises(ValueError, match=r"ordenar_filas: la columna 'k' mezcla números y texto"):
         geo.ordenar_filas(mixta, "k")
     # la salida que propone el mensaje funciona
     assert list(

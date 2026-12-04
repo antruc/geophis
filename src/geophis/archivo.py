@@ -344,9 +344,14 @@ def _ordenar(df: pd.DataFrame, por: list[str], descendente: bool, quien: str) ->
             for c in por
             if df[c].dropna().map(lambda v: isinstance(v, str)).nunique() > 1
         ]
+        cols = ", ".join(repr(c) for c in (mezclados or por))
+        cual = (
+            f"la columna {cols} mezcla"
+            if len(mezclados or por) == 1
+            else f"las columnas {cols} mezclan"
+        )
         raise ValueError(
-            f"{quien}: {mezclados or por} mezcla números y texto, y no se "
-            "puede ordenar.\n"
+            f"{quien}: {cual} números y texto, y no se puede ordenar.\n"
             "   Haz: cambiar_tipo(gdf, campo, 'texto') para ordenarlo como texto"
         ) from None
 

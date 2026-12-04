@@ -107,7 +107,7 @@ Con varias llamadas a `derivar_parametros` sobre el mismo predio (otro método, 
 - Pasos numerados `# ── N. VERBO EN MAYÚSCULAS ──`, lineal, sin funciones propias, reasignando la misma variable (`gdf = geo.algo(gdf)`).
 - Tres o más casos parecidos → lista de tuplas y `for` (el orden puede codificar prioridad). Con dos, escribe los bloques directo.
 - `print()` como reporte. `geo.MOSTRAR = False` calla los reportes de la librería; los avisos de defecto salen igual.
-- Formato: el reporte empieza por `función:` y el aviso por `Aviso función:` en la columna 0, así que `grep ^Aviso` saca todos los avisos de una corrida. Los avisos de GDAL salen como `Aviso GDAL:`. La pista de código de un aviso o un error va SIEMPRE en su propia línea `   Haz: ...`: el resto del mensaje se entiende sin ella, y una interfaz para quien no programa la quita borrando las líneas que empiezan por `   Haz:`.
+- Formato: el reporte y el error empiezan por `función:` y el aviso por `Aviso función:` en la columna 0, así que `grep ^Aviso` saca todos los avisos de una corrida. Los avisos de GDAL salen como `Aviso GDAL:`. La pista de código de un aviso o un error va SIEMPRE en su propia línea `   Haz: ...`: el resto del mensaje se entiende sin ella, y una interfaz para quien no programa la quita borrando las líneas que empiezan por `   Haz:`.
 - `geo.NUCLEOS` (default: núcleos menos uno, prioridad baja) es cuántos procesos usan los barridos. Con una malla chica van solos en serie; `geo.NUCLEOS = 1` los fuerza en serie.
 - Variables en español y cortas (`gdf`, `capas`, `combinado`); constantes en mayúsculas. Antes de una corrida larga, `comprobar_nombres_shp(gdf)`: el `.shp` corta los nombres a 10 caracteres.
 
@@ -658,6 +658,8 @@ No hace teledetección clasificada, ni geocodificación, ni se conecta con SIG d
 ## API pública
 
 Plantilla de cada entrada: firma → qué devuelve. Qué hace. **TRAMPA** lo que muerde en silencio, **AVISA** lo que imprime siempre, **FALLA** cuándo levanta error, **VER** la regla o receta que la usa.
+
+Un error de los DATOS (capa vacía, geometría nula o inválida, tipo de geometría equivocado, columna mezclada) nombra en su primera línea la cosa, no el parámetro: `puntos_a_linea: la capa tiene 1 entidad(es) sin geometría...`, y el parámetro va solo en `Haz:`. Un error de la LLAMADA (falta un argumento, el tipo no cuadra) sí lo nombra: `` `distancia` debe ser un número ``.
 
 Todo FALLA sale en español: `ValueError` para datos y argumentos, `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red. Lo que nace en pandas, shapely o pyproj llega traducido y con la función delante (`recortar: una geometría no es válida cerca de (5, 5)...`); un argumento que falta, sobra o es del tipo equivocado, un NaN o un ráster que no es 2D, igual. El traceback muestra solo el mensaje en español; el error original de la dependencia queda en `e.original` (`except ValueError as e: print(e.original)`). Un error en inglés es un defecto de geophis: repórtalo con la consola entera.
 

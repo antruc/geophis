@@ -33,6 +33,7 @@ from .proyeccion import (
     _exigir_proyectado,
     _longitud_m,
     _no_vacia,
+    _cosa,
     _nulas,
     _tipos,
 )
@@ -549,7 +550,7 @@ def puntos_a_poligono(
     def _poligono(sub: gpd.GeoDataFrame, que: str) -> BaseGeometry:
         pts = list(sub.geometry)
         if len(pts) < 3:
-            raise ValueError(f"{que}: se necesitan al menos 3 puntos para un polígono")
+            raise ValueError(f"en {que} hay {len(pts)} punto(s) y un polígono necesita al menos 3")
         # La envolvente no depende del orden: mide si los puntos encierran algo.
         # Una tira de 1.3 km y 7 cm de ancho es válida, pero al redondear a 6
         # decimales al guardar se cruza sola y el KML la rechaza.
@@ -561,7 +562,7 @@ def puntos_a_poligono(
         )
         if ancho < _ANCHO_MIN_M:
             raise ValueError(
-                f"{que}: los puntos están en línea o repetidos (ancho medio "
+                f"en {que} los puntos están en línea o repetidos (ancho medio "
                 f"{ancho:.2f} m), no encierran área"
             )
         if forma == "convexa":
@@ -581,7 +582,7 @@ def puntos_a_poligono(
             shapely.get_parts(shapely.delaunay_triangles(nube, only_edges=True))
         )
         if len(aristas) == 0:
-            raise ValueError(f"{que}: los puntos están repetidos, no encierran área")
+            raise ValueError(f"en {que} los puntos están repetidos, no encierran área")
         corta, larga = aristas.min(), aristas.max()
         # el umbral relativo de GEOS es la fracción entre la arista más corta y la más larga
         ratio = (
@@ -599,7 +600,7 @@ def puntos_a_poligono(
         pol = shapely.concave_hull(nube, ratio=ratio)
         if pol.geom_type != "Polygon":
             raise ValueError(
-                f"{que}: los puntos están en línea o repetidos, no encierran área"
+                f"en {que} los puntos están en línea o repetidos, no encierran área"
             )
         return pol
 
@@ -608,7 +609,7 @@ def puntos_a_poligono(
         datos: dict[str, list[Any]] = {}
     else:
         grupos = list(gdf.groupby(campo, sort=False))
-        geoms = [_poligono(sub, f"{campo}={clave}") for clave, sub in grupos]
+        geoms = [_poligono(sub, f"el grupo {campo} = {clave}") for clave, sub in grupos]
         datos = {campo: [clave for clave, _ in grupos]}
     res = gpd.GeoDataFrame(datos, geometry=geoms, crs=gdf.crs)
     return res if crs_original is None else res.to_crs(crs_original)
@@ -685,8 +686,8 @@ def poligono_a_linea(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     otros = set(gdf.geom_type.dropna()) - {"Polygon", "MultiPolygon"}
     if otros:
         raise ValueError(
-            f"poligono_a_linea: `gdf` debe ser de polígonos; llegaron geometrías "
-            f"de tipo {sorted(otros)}"
+            f"la capa debe ser de polígonos y trae geometrías de tipo {sorted(otros)}.\n"
+            "   Haz: linea_a_poligono(gdf) si son líneas cerradas"
         )
     salida = gdf.copy()
     salida[salida.geometry.name] = gdf.boundary
@@ -2578,11 +2579,12 @@ def _exigir_puntos(puntos: gpd.GeoDataFrame, nombre: str, cuantos: int | None) -
     _nulas(puntos, nombre)
     solo_puntos = len(puntos) and (puntos.geom_type == "Point").all()
     if not solo_puntos or (cuantos is not None and len(puntos) != cuantos):
+        cosa, pl = _cosa(nombre)
         que = f"exactamente {cuantos} puntos" if cuantos else "al menos un punto"
         if (puntos.geom_type == "MultiPoint").any():
             que += " sueltos, no multipuntos (varios puntos en una fila)"
         raise ValueError(
-            f"`{nombre}` debe tener {que}; llegaron {len(puntos)} geometrías de "
+            f"{cosa} debe{pl} tener {que}; llegaron {len(puntos)} geometrías de "
             f"tipo {_tipos(puntos)}"
         )
 

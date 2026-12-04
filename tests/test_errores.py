@@ -7,7 +7,7 @@ import geopandas as gpd
 import numpy as np
 import pytest
 from rasterio.transform import from_origin
-from shapely.geometry import Point, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 import geophis as geo
 
@@ -186,7 +186,7 @@ def test_linea_a_poligono_con_puntos():
         (lambda p, n: geo.sostenimiento_por_clase(p, p, "NOEXISTE", [("A", 0, 10), ("B", 10, 100)], 1),
          r"no tiene el campo 'NOEXISTE'"),
         # capa vacía: su caja es NaN
-        (lambda p, n: geo.crear_cuadro(p.iloc[0:0]), r"(?s)gdf está vacía.*Haz:"),
+        (lambda p, n: geo.crear_cuadro(p.iloc[0:0]), r"(?s)crear_cuadro: la capa no tiene ninguna entidad.*Haz:"),
         # rangos mal formados o vacíos
         (lambda p, n: geo.reclasificar_rangos(np.ones((3, 3)), [(0, 10)]),
          r"`rangos` debe ser una lista de tuplas de 3 valores"),
@@ -235,3 +235,50 @@ def test_la_consola_no_muestra_el_error_en_ingles(llamada, original):
     consola = "".join(traceback.format_exception(info.value))
     assert f"{original}:" not in consola and "direct cause" not in consola
     assert type(info.value.original).__name__ == original  # quien depura lo tiene
+
+
+# Errores de DATOS en las funciones que usa Nahual (CINCO.md): la primera línea
+# lleva la función delante y nombra la cosa ("la capa"), no el parámetro; el
+# parámetro solo va en `Haz:`. Una interfaz quita `función: ` y las líneas `Haz:`
+# y el resto se entiende sin saber programar.
+@pytest.mark.parametrize(
+    "funcion, llamada",
+    [
+        ("puntos_a_linea", lambda d: geo.puntos_a_linea(d["nula"])),
+        ("puntos_a_linea", lambda d: geo.puntos_a_linea(d["pol"])),
+        ("puntos_a_poligono", lambda d: geo.puntos_a_poligono(d["en_linea"])),
+        ("linea_a_poligono", lambda d: geo.linea_a_poligono(d["en_linea"])),
+        ("poligono_a_linea", lambda d: geo.poligono_a_linea(d["en_linea"])),
+        ("entidad_a_punto", lambda d: geo.entidad_a_punto(d["sin_crs"])),
+        ("vertices_a_puntos", lambda d: geo.vertices_a_puntos(d["sin_crs"])),
+        ("ordenar_filas", lambda d: geo.ordenar_filas(d["mezcla"], "k")),
+        ("convertir", lambda d: geo.convertir(d["no_existe"], d["salida"])),
+        ("leer_cabecera", lambda d: geo.leer_cabecera(d["no_existe"])),
+    ],
+)
+def test_error_de_datos_se_entiende_sin_programar(tmp_path, funcion, llamada):
+    pol = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs=UTM)
+    d = {
+        "pol": pol,
+        "nula": gpd.GeoDataFrame(geometry=[Point(0, 0), None, Point(2, 0)], crs=UTM),
+        "en_linea": gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 0), Point(2, 0)], crs=UTM),
+        "sin_crs": pol.set_crs(None, allow_override=True),
+        "mezcla": gpd.GeoDataFrame({"k": [1, "b"]}, geometry=[Point(0, 0)] * 2, crs=UTM),
+        "no_existe": tmp_path / "no.shp",
+        "salida": tmp_path / "s.gpkg",
+    }
+    with pytest.raises((ValueError, OSError)) as info:
+        llamada(d)
+    primera = str(info.value).split("\n")[0]
+    assert primera.startswith(f"{funcion}: ")
+    assert "`" not in primera
+
+
+def test_dos_capas_dicen_cual_fallo_sin_el_haz():
+    # Nahual quita la línea `Haz:`; la primera tiene que decir cuál de las dos
+    curvas = gpd.GeoDataFrame(
+        {"cota": [0, 10]}, geometry=[LineString([(0, 0), (9, 0)]), LineString([(0, 9), (9, 9)])], crs=UTM
+    )
+    zona = gpd.GeoDataFrame(geometry=[box(0, 0, 10, 10)], crs=UTM)
+    with pytest.raises(ValueError, match=r"^raster_distancia: la zona no tiene ninguna entidad"):
+        geo.raster_distancia(curvas, zona.iloc[0:0], 1)

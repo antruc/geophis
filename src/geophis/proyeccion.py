@@ -34,12 +34,40 @@ def _tipos(gdf: gpd.GeoDataFrame) -> list[str]:
     return sorted(set(gdf.geom_type.fillna("sin geometría")))
 
 
+# Lo que nombra la primera línea de un error de DATOS: la cosa, no el parámetro.
+# Quien no programa no sabe qué es `gdf`; el parámetro va en la línea `Haz:`.
+# Los errores de la LLAMADA (tipo equivocado) sí nombran el parámetro.
+_COSAS = {
+    "gdf": "la capa",
+    "capa": "la capa",
+    "otro": "la segunda capa",
+    "puntos": "la capa de puntos",
+    "curvas": "las curvas de nivel",
+    "lineas": "las líneas",
+    "quiebres": "las líneas de quiebre",
+    "caminos": "los caminos",
+    "origenes": "los orígenes",
+    "zona": "la zona",
+    "zonas": "las zonas",
+    "predio": "el predio",
+    "mascara": "la máscara",
+    "referencia": "la capa de referencia",
+}
+
+
+def _cosa(nombre: str) -> tuple[str, str]:
+    """(sujeto, "n" si es plural) para `nombre`: ("las curvas de nivel", "n")."""
+    sujeto = _COSAS.get(nombre.strip("`"), "la capa")
+    return sujeto, "n" if sujeto.startswith(("las ", "los ")) else ""
+
+
 def _nulas(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
     """Falla si hay geometrías nulas o vacías, con el arreglo."""
     n = int((gdf.geometry.isna() | gdf.geometry.is_empty).sum())
     if n:
+        cosa, pl = _cosa(nombre)
         raise ValueError(
-            f"{nombre} tiene {n} entidad(es) sin geometría (una fila sin "
+            f"{cosa} tiene{pl} {n} entidad(es) sin geometría (una fila sin "
             "coordenada, o vacía tras un recorte).\n"
             f"   Haz: limpiar_vacias({nombre}) antes"
         )
@@ -48,9 +76,10 @@ def _nulas(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
 def _no_vacia(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
     """Falla si la capa no tiene entidades: su caja es NaN y lo de después truena en inglés."""
     if len(gdf) == 0 or bool((gdf.geometry.isna() | gdf.geometry.is_empty).all()):
+        cosa, pl = _cosa(nombre)
         raise ValueError(
-            f"{nombre} está vacía: no tiene ninguna entidad con geometría.\n"
-            "   Haz: revisa el recorte, la selección o el archivo que la dejó vacía"
+            f"{cosa} no tiene{pl} ninguna entidad con geometría.\n"
+            f"   Haz: revisa el recorte, la selección o el archivo de donde salió `{nombre}`"
         )
 
 
@@ -62,8 +91,11 @@ def _exigir_crs(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
             f"{nombre} debe ser una capa (GeoDataFrame); llegó {type(gdf).__name__}{pista}"
         )
     if gdf.crs is None:
+        cosa, pl = _cosa(nombre)
         raise ValueError(
-            f"{nombre} no tiene CRS definido; asigna uno antes de reproyectar"
+            f"{cosa} no tiene{pl} sistema de coordenadas (CRS) y sin él no se "
+            "puede ubicar ni medir.\n"
+            f"   Haz: {nombre}.set_crs(32613) con el EPSG en que se capturó (32613 = UTM 13N)"
         )
 
 
