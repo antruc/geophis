@@ -481,4 +481,4 @@ MOSTRAR = True
 # procesos que caben en la RAM libre (`barridos._bytes_tarea`).
 NUCLEOS = max(1, (getattr(os, "process_cpu_count", os.cpu_count)() or 1) - 1)
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
