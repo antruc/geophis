@@ -20,7 +20,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_tabla
+from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_tabla, _ordenar
 from ._rutas import _exigir_archivo, _traducir_errores
 from .proyeccion import _a_crs, _exigir_crs, _exigir_destino, _exigir_proyectado
 from ._salida import _callado, _mostrar
@@ -792,21 +792,7 @@ def ordenar_filas(
     """
     por = _como_lista(por)
     _exigir_campos(gdf, por)
-    try:
-        # `kind` solo aplica con un campo; con varios pandas ya es estable
-        salida = gdf.sort_values(por, ascending=not descendente, kind="stable")
-    except TypeError:
-        mezclados = [
-            c
-            for c in por
-            if gdf[c].dropna().map(lambda v: isinstance(v, str)).nunique() > 1
-        ]
-        raise ValueError(
-            f"ordenar_filas: {mezclados or por} mezcla números y texto, y no se "
-            "puede ordenar.\n"
-            "   Haz: cambiar_tipo(gdf, campo, 'texto') para ordenarlo como texto"
-        ) from None
-    salida = salida.reset_index(drop=True)
+    salida = _ordenar(gdf, por, descendente, "ordenar_filas").reset_index(drop=True)
     if _mostrar():
         sentido = "descendente" if descendente else "ascendente"
         print(f"ordenar_filas: {len(salida)} entidades por {por} ({sentido})")

@@ -327,6 +327,29 @@ def _leer_xlsx(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
         ) from e
 
 
+def _ordenar(df: pd.DataFrame, por: list[str], descendente: bool, quien: str) -> pd.DataFrame:
+    """Orden estable de `ordenar_filas` y `cargar_puntos(orden=)`.
+
+    Estable: en un empate se respeta el orden de entrada, que es el de los
+    vértices si luego se unen en línea. Un campo con números y texto da el
+    TypeError de pandas en inglés; aquí sale en español y nombra el campo.
+    """
+    try:
+        # `kind` solo aplica con un campo; con varios pandas ya es estable
+        return df.sort_values(por, ascending=not descendente, kind="stable")
+    except TypeError:
+        mezclados = [
+            c
+            for c in por
+            if df[c].dropna().map(lambda v: isinstance(v, str)).nunique() > 1
+        ]
+        raise ValueError(
+            f"{quien}: {mezclados or por} mezcla números y texto, y no se "
+            "puede ordenar.\n"
+            "   Haz: cambiar_tipo(gdf, campo, 'texto') para ordenarlo como texto"
+        ) from None
+
+
 def _leer_tabla(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
     """CSV o .xlsx con el lector de `cargar_puntos`. `kw` pasa al lector de pandas."""
     ext = os.path.splitext(str(ruta))[1].lower()
@@ -386,9 +409,7 @@ def cargar_puntos(
     if orden is not None:
         if orden not in df.columns:
             raise ValueError(f"el archivo no tiene la columna de orden '{orden}'")
-        # estable: en un empate se respeta el orden del archivo, que es el de
-        # los vértices si luego se unen en línea
-        df = df.sort_values(orden, kind="stable")
+        df = _ordenar(df, [orden], False, "cargar_puntos")
     gdf = gpd.GeoDataFrame(
         df,
         geometry=gpd.points_from_xy(df[x], df[y]),

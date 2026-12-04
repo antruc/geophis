@@ -247,3 +247,9 @@ def test_cargar_puntos_orden_estable(tmp_path):
     pd.DataFrame({"x": range(20), "y": [0] * 20, "k": k}).to_csv(csv, index=False)
     esperado = sorted(range(20), key=lambda i: k[i])  # sorted de Python es estable
     assert list(geo.cargar_puntos(csv, epsg=32613, orden="k")["x"]) == esperado
+
+    # una celda de texto en Excel mezcla la columna: falla en español, no con pandas
+    mezcla = tmp_path / "m.xlsx"
+    pd.DataFrame({"x": [0, 1], "y": [0, 0], "k": [1, "b"]}).to_excel(mezcla, index=False)
+    with pytest.raises(ValueError, match=r"cargar_puntos: \['k'\] mezcla números y texto"):
+        geo.cargar_puntos(mezcla, epsg=32613, orden="k")
