@@ -282,3 +282,39 @@ def test_dos_capas_dicen_cual_fallo_sin_el_haz():
     zona = gpd.GeoDataFrame(geometry=[box(0, 0, 10, 10)], crs=UTM)
     with pytest.raises(ValueError, match=r"^raster_distancia: la zona no tiene ninguna entidad"):
         geo.raster_distancia(curvas, zona.iloc[0:0], 1)
+
+
+@pytest.mark.parametrize(
+    "error, mensaje",
+    [
+        (OSError(28, "No space left on device"), r"^no queda espacio en el disco para escribir 'x\.gpkg'"),
+        (OSError(30, "Read-only file system"), r"^'x\.gpkg' está en una unidad de solo lectura"),
+        # [WinError 112] llega en el idioma de Windows: se reconoce por el errno
+        (OSError(None, "Hay espacio insuficiente en el disco", None, 112), "no queda espacio"),
+        (RuntimeError("sqlite3_step() failed: database or disk is full (13)"), "no queda espacio"),
+    ],
+)
+def test_errores_del_sistema_salen_en_espanol(error, mensaje):
+    from geophis._rutas import _traducir_errores
+
+    with pytest.raises(OSError, match=mensaje) as e:
+        with _traducir_errores("x.gpkg"):
+            raise error
+    assert len(e.value.args) == 1  # si no, _prefijar no pone la función delante
+
+
+def test_ruta_larga_en_windows_no_dice_que_no_existe(monkeypatch, tmp_path):
+    from geophis import _rutas
+
+    monkeypatch.setattr(_rutas, "_WINDOWS", True)
+    monkeypatch.setattr(_rutas, "_largas_activas", lambda: False)
+    larga = str(tmp_path / ("a" * 260 + ".shp"))
+    with pytest.raises(FileNotFoundError, match="demasiado larga para Windows"):
+        with _rutas._traducir_errores(larga):
+            raise FileNotFoundError(2, "No such file or directory")
+    with pytest.raises(FileNotFoundError, match="demasiado larga para Windows"):
+        geo.cargar(larga)
+    # con rutas largas activas es un archivo que no existe, sin más
+    monkeypatch.setattr(_rutas, "_largas_activas", lambda: True)
+    with pytest.raises(FileNotFoundError, match="no existe el archivo"):
+        geo.cargar(larga)

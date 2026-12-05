@@ -5,6 +5,7 @@ las dos están en la misma capa: no pueden importarse entre sí.
 """
 
 import difflib
+import errno
 import os
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -14,6 +15,27 @@ from typing import Any
 import geopandas as gpd
 from pyogrio.errors import DataLayerError  # ya viene con geopandas
 
+
+_DISCO_LLENO = (
+    "no queda espacio en el disco para escribir '{ruta}': libera espacio o "
+    "guarda en otra unidad"
+)
+
+# OSError de Python por NÚMERO y no por texto: en Windows un [WinError 112]
+# llega en el idioma del sistema y el texto no se encuentra; el errno es el
+# mismo en Windows, Linux y macOS. Un solo argumento al reemitir: con
+# OSError(errno, texto) el mensaje empieza con [Errno 28] y _prefijar no lo toca.
+_ERRNO_ES = {
+    errno.ENOSPC: _DISCO_LLENO,
+    # Windows da EACCES (ya cubierto por "Permission denied"); esto es Linux y
+    # macOS, que monta de solo lectura los USB en NTFS
+    errno.EROFS: "'{ruta}' está en una unidad de solo lectura: guarda en otra carpeta",
+}
+
+_LARGA = (
+    "la ruta de '{ruta}' es demasiado larga para Windows (260 caracteres o "
+    "más): usa una carpeta más corta, p. ej. C:\\SIG"
+)
 
 # Errores de GDAL (pyogrio y rasterio, en inglés): fragmento -> (tipo, texto ES).
 # Se buscan por TEXTO y no por clase: la clase cambia según el motor (pyogrio,
@@ -36,6 +58,10 @@ _ERRORES_ES = {
         "   Haz: gdf[gdf.geom_type == 'Polygon']",
     ),
     "No such file or directory": (FileNotFoundError, "no existe el archivo '{ruta}'"),
+    # ponytail: un GeoTIFF que llena el disco da "Write error at scanline" de
+    # libtiff, sin errno ni este texto, y sale tal cual
+    "No space left on device": (OSError, _DISCO_LLENO),
+    "database or disk is full": (OSError, _DISCO_LLENO),  # SQLite, en un .gpkg
     # LIBKML: sin esto el error vuelca la entidad entera, cientos de caracteres
     "Cannot translate feature": (
         ValueError,
@@ -54,6 +80,12 @@ def _traducir_errores(ruta: Any) -> Iterator[None]:
         yield
     except Exception as e:
         texto = str(e)
+        if isinstance(e, OSError) and e.errno in _ERRNO_ES:
+            raise type(e)(_ERRNO_ES[e.errno].format(ruta=ruta)) from e
+        if _es_larga(ruta) and (
+            isinstance(e, FileNotFoundError) or "No such file or directory" in texto
+        ):
+            raise FileNotFoundError(_LARGA.format(ruta=ruta)) from e
         for clave, (tipo, es) in _ERRORES_ES.items():
             if clave in texto:
                 raise tipo(es.format(ruta=ruta)) from e
@@ -66,6 +98,36 @@ def _traducir_errores(ruta: Any) -> Iterator[None]:
 def _es_remota(ruta: Any) -> bool:
     """URL o ruta virtual de GDAL (/vsis3/, /vsizip/...): no está en el disco."""
     return "://" in str(ruta) or str(ruta).startswith("/vsi")
+
+
+_WINDOWS = os.name == "nt"
+
+
+def _largas_activas() -> bool:
+    """True si este proceso de Windows abre rutas de 260 caracteres o más (LongPathsEnabled)."""
+    try:
+        import ctypes
+
+        f = ctypes.windll.ntdll.RtlAreLongPathsEnabled
+        f.restype = ctypes.c_ubyte  # BOOLEAN de un byte: con int se leen bytes basura
+        return bool(f())
+    except (AttributeError, OSError):  # Windows anterior a 10 versión 1607
+        return False
+
+
+def _es_larga(ruta: Any) -> bool:
+    """True si Windows no puede abrir `ruta` por larga.
+
+    Sin LongPathsEnabled, Windows no abre rutas de 260 caracteres o más y lo
+    reporta como ENOENT, igual que un archivo que no existe. Linux y macOS
+    tienen su propio error (ENAMETOOLONG), que no se confunde.
+    """
+    return (
+        _WINDOWS
+        and not _es_remota(ruta)
+        and len(os.path.abspath(str(ruta))) >= 260
+        and not _largas_activas()
+    )
 
 
 def _exigir_tipo_ruta(ruta: Any, que: str) -> None:
@@ -103,6 +165,8 @@ def _exigir_archivo(ruta: Any, carpeta_ok: bool = False) -> None:
         )
     if os.path.exists(ruta):
         return
+    if _es_larga(ruta):
+        raise FileNotFoundError(_LARGA.format(ruta=ruta))
     absoluta = os.path.abspath(ruta)
     carpeta, nombre = os.path.split(absoluta)
     if not os.path.isdir(carpeta):
