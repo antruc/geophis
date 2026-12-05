@@ -11,6 +11,7 @@ incertidumbre y no el veredicto.
 import contextlib
 import functools
 import math
+import multiprocessing
 import os
 import sys
 import time
@@ -78,6 +79,9 @@ def _sin_script_principal() -> Iterator[None]:
         yield
     finally:
         principal.__dict__.update(guardado)
+
+
+_SPAWN = multiprocessing.get_context("spawn")
 
 
 def _prioridad_baja() -> None:
@@ -194,7 +198,12 @@ def _mapear(
     if nucleos > 1 and len(tareas) > 1:
         try:
             nucleos = min(nucleos, len(tareas))
-            pool = ProcessPoolExecutor(nucleos, initializer=_prioridad_baja)
+            # spawn en todos los sistemas: en Linux (Python < 3.14) el default es
+            # fork, y copiar un proceso con hilos de BLAS y GDAL abiertos puede
+            # colgar al hijo. Asi Linux arranca igual que Windows y macOS
+            pool = ProcessPoolExecutor(
+                nucleos, mp_context=_SPAWN, initializer=_prioridad_baja
+            )
             try:
                 with _sin_script_principal():
                     # aqui arrancan los procesos: uno por tarea mientras no haya ociosos

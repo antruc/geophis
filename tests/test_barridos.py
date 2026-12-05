@@ -662,6 +662,23 @@ def test_los_procesos_del_barrido_van_a_prioridad_baja():
     assert set(_mapear(_clase_de_prioridad, range(2), 2)) == {esperado}
 
 
+_MARCA = "importado"
+
+
+def _leer_marca(_):
+    return _MARCA
+
+
+def test_los_procesos_del_barrido_arrancan_con_spawn(monkeypatch):
+    """Con fork (default de Linux antes de 3.14) el hijo copia el estado del
+    padre, hilos de BLAS y GDAL incluidos, y puede colgarse. Con spawn el hijo
+    reimporta el modulo y no ve lo que el padre cambio en marcha."""
+    from geophis.barridos import _mapear
+
+    monkeypatch.setattr(sys.modules[__name__], "_MARCA", "copiado del padre")
+    assert set(_mapear(_leer_marca, range(2), 2)) == {"importado"}
+
+
 def test_mapear_no_lanza_mas_procesos_de_los_que_caben(monkeypatch, capsys):
     """Con poca RAM libre recorta `nucleos` y avisa; sin dato de RAM no recorta.
     Mismo resultado en los dos casos."""
@@ -670,7 +687,7 @@ def test_mapear_no_lanza_mas_procesos_de_los_que_caben(monkeypatch, capsys):
     lanzados = []
 
     class _Pool:  # sin procesos de verdad: solo registra cuantos pidio
-        def __init__(self, n, initializer=None):
+        def __init__(self, n, mp_context=None, initializer=None):
             lanzados.append(n)
 
         def submit(self, fn, tarea):
@@ -723,7 +740,7 @@ def test_mapear_solo_manda_nucleos_tareas_en_vuelo(monkeypatch):
     mandadas = []
 
     class _Pool:
-        def __init__(self, n, initializer=None):
+        def __init__(self, n, mp_context=None, initializer=None):
             pass
 
         def submit(self, fn, tarea):

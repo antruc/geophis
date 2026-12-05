@@ -9,6 +9,7 @@ El test de red va aparte, con `GEOPHIS_RED=1` (`correr_red.cmd`).
 
 import io
 import json
+import ssl
 import os
 import urllib.error
 
@@ -114,6 +115,21 @@ def test_pedir_reintenta_un_503(monkeypatch):
     monkeypatch.setattr(satelite.time, "sleep", lambda s: None)
     assert satelite._pedir(satelite.URL_STAC, {}, "POST") == {"features": []}
     assert len(llamadas) == 2
+
+
+def test_pedir_sin_certificados_no_reintenta_y_dice_que_hacer(monkeypatch):
+    """Python de python.org en macOS viene sin certificados raíz: reintentar no sirve."""
+    llamadas = []
+
+    def urlopen(req, timeout=None):
+        llamadas.append(1)
+        raise urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer"))
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr(satelite.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="Install Certificates"):
+        satelite._pedir(satelite.URL_STAC, {}, "POST")
+    assert len(llamadas) == 1
 
 
 def test_buscar_sin_resultados_dice_el_bbox(monkeypatch):

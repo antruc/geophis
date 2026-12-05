@@ -33,6 +33,7 @@ data AAAA` (el año de la imagen). La licencia la exige.
 import contextlib
 import io
 import json
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -107,6 +108,16 @@ def _pedir(url: str, cuerpo: dict[str, Any] | None, metodo: str) -> dict[str, An
                     f"Earth Search respondió HTTP {e.code} en {url}"
                 ) from None
         except (urllib.error.URLError, TimeoutError) as e:
+            # certificados sin instalar (Python de python.org en macOS):
+            # reintentar no lo arregla
+            if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
+                raise RuntimeError(
+                    f"no se pudo verificar el certificado HTTPS de {url}: a este "
+                    "Python le faltan los certificados raíz.\n"
+                    "   Haz: en macOS, abre la carpeta Aplicaciones > Python 3.x y "
+                    "ejecuta 'Install Certificates.command'; en Linux, instala "
+                    "el paquete ca-certificates"
+                ) from None
             if intento == _REINTENTOS:
                 motivo = getattr(e, "reason", e)
                 raise RuntimeError(f"sin respuesta de {url}: {motivo}") from None
