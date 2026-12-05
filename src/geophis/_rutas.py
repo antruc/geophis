@@ -42,8 +42,8 @@ _ERRNO_ES = {
 }
 
 _LARGA = (
-    "la ruta de '{ruta}' es demasiado larga para Windows (260 caracteres o "
-    "más): usa una carpeta más corta, p. ej. C:\\SIG"
+    "la ruta de '{ruta}' es demasiado larga para Windows (260 caracteres al "
+    "leer, unos 250 al guardar): usa una carpeta más corta, p. ej. C:\\SIG"
 )
 
 # Errores de GDAL (pyogrio y rasterio, en inglés): fragmento -> (tipo, texto ES).
@@ -79,15 +79,18 @@ _ERRORES_ES = {
 
 
 @contextmanager
-def _traducir_errores(ruta: Any) -> Iterator[None]:
-    """Reemite en español los errores conocidos de GDAL; el resto pasa tal cual."""
+def _traducir_errores(ruta: Any, aparte: bool = False) -> Iterator[None]:
+    """Reemite en español los errores conocidos de GDAL; el resto pasa tal cual.
+
+    `aparte`: la escritura va por `_escribir_aparte` (ver `_es_larga`).
+    """
     try:
         yield
     except Exception as e:
         texto = str(e)
         if isinstance(e, OSError) and e.errno in _ERRNO_ES:
             raise type(e)(_ERRNO_ES[e.errno].format(ruta=ruta)) from e
-        if _es_larga(ruta) and (
+        if _es_larga(ruta, aparte) and (
             isinstance(e, FileNotFoundError) or "No such file or directory" in texto
         ):
             raise FileNotFoundError(_LARGA.format(ruta=ruta)) from e
@@ -141,15 +144,20 @@ _MULTICAPA = {".gpkg", ".kml"}
 
 
 def _juego(carpeta: str, base: str, ext: str) -> list[str]:
-    """Nombres en `carpeta` que forman el dato `base` + `ext` (ignora mayúsculas)."""
+    """Nombres en `carpeta` que forman el dato `base` + `ext`.
+
+    El nombre se compara como lo hace el sistema (`normcase`): en Linux
+    `RIOS.tif` es otro archivo que `rios.tif` y no se toca. La extensión sin
+    mayúsculas: GDAL toma `CAPA.SHX` como compañero de `CAPA.shp` en todos.
+    """
     sufijos = _JUEGO.get(ext, {ext})
-    prefijo = base.lower() + "."
     nombres = []
     for nombre in os.listdir(carpeta):
-        n = nombre.lower()
-        if not n.startswith(prefijo):
+        if os.path.normcase(nombre[: len(base)]) != os.path.normcase(base):
             continue
-        resto = n[len(base) :]
+        resto = nombre[len(base) :].lower()
+        if not resto.startswith("."):
+            continue
         # .atx de ArcGIS va por campo: capa.CAMPO.atx
         atx = ext == ".shp" and resto.endswith(".atx") and resto.count(".") == 2
         if resto in sufijos or atx:
@@ -200,10 +208,10 @@ def _deshacer(nuevo: str, carpeta: str, apartados: list[str], puestos: list[str]
             sin_volver.append(nombre)
     # un nuevo cuyo anterior no volvió también se retira: mejor un dato que se
     # ve roto (sin .shp) que el .shp nuevo con el .dbf viejo, que abre sin error
-    vueltos = {n.lower() for n in apartados if n not in sin_volver}
+    vueltos = {os.path.normcase(n) for n in apartados if n not in sin_volver}
     sobran = []
     for nombre in puestos:
-        if nombre.lower() in vueltos:
+        if os.path.normcase(nombre) in vueltos:
             continue  # ya lo pisó el anterior
         try:
             os.replace(os.path.join(carpeta, nombre), os.path.join(nuevo, nombre))
@@ -245,19 +253,39 @@ def _escribir_aparte(ruta: Any) -> Iterator[str]:
     carpeta, nombre = os.path.split(os.path.abspath(str(ruta)))
     base, ext = os.path.splitext(nombre)
     ext = ext.lower()
-    # ponytail: el temporal alarga la ruta 10 caracteres; una ruta de 250 a 259
-    # en Windows sin rutas largas sale "no existe" y no "demasiado larga"
-    with (
-        _traducir_errores(ruta),
-        tempfile.TemporaryDirectory(
+    with _traducir_errores(ruta, aparte=True):
+        temporal = tempfile.TemporaryDirectory(
             prefix="~", dir=carpeta, ignore_cleanup_errors=True
-        ) as tmp,
-    ):
-        destino = os.path.join(tmp, nombre)
-        if ext in _MULTICAPA and os.path.exists(ruta):
-            shutil.copy2(ruta, destino)
-        yield destino
-        _reemplazar(tmp, carpeta, _juego(carpeta, base, ext))
+        )
+        try:
+            with temporal as tmp:
+                destino = os.path.join(tmp, nombre)
+                if ext in _MULTICAPA and os.path.exists(ruta):
+                    _exigir_cerrado(ruta)
+                    shutil.copy2(ruta, destino)
+                yield destino
+                _reemplazar(tmp, carpeta, _juego(carpeta, base, ext))
+        finally:
+            # un archivo que otro programa (Defender, OneDrive) tenía abierto:
+            # dentro puede ir el anterior, así que se dice y no se deja oculto
+            if os.path.exists(temporal.name):
+                print(f"Aviso: no se pudo borrar la carpeta temporal '{temporal.name}': bórrala")
+
+
+def _exigir_cerrado(ruta: Any) -> None:
+    """Falla si un .gpkg tiene su -wal o -journal al lado: está abierto (QGIS) o a medias.
+
+    Esos archivos guardan cambios que aún no están en el .gpkg y la copia no los
+    lleva. En Windows el renombre ya fallaría; en Linux y macOS no, y el -wal
+    viejo quedaría junto al .gpkg nuevo, al que SQLite podría aplicarlo.
+    """
+    for sufijo in ("-wal", "-journal"):
+        if os.path.exists(f"{ruta}{sufijo}"):
+            raise PermissionError(
+                f"'{ruta}' está abierto en otro programa o se cerró a medias (hay "
+                f"un '{os.path.basename(str(ruta))}{sufijo}' al lado): ciérralo en "
+                "QGIS o ArcGIS, o ábrelo y ciérralo una vez, y repite"
+            )
 
 
 def _es_remota(ruta: Any) -> bool:
@@ -280,19 +308,24 @@ def _largas_activas() -> bool:
         return False
 
 
-def _es_larga(ruta: Any) -> bool:
+def _es_larga(ruta: Any, aparte: bool = False) -> bool:
     """True si Windows no puede abrir `ruta` por larga.
 
     Sin LongPathsEnabled, Windows no abre rutas de 260 caracteres o más y lo
     reporta como ENOENT, igual que un archivo que no existe. Linux y macOS
     tienen su propio error (ENAMETOOLONG), que no se confunde.
+
+    `aparte`: se escribe por `_escribir_aparte`, que pone `\\~xxxxxxxx` (10
+    caracteres) entre carpeta y nombre, y una carpeta nueva no pasa de 248.
     """
-    return (
-        _WINDOWS
-        and not _es_remota(ruta)
-        and len(os.path.abspath(str(ruta))) >= 260
-        and not _largas_activas()
-    )
+    if not _WINDOWS or _es_remota(ruta):
+        return False
+    absoluta = os.path.abspath(str(ruta))
+    if aparte:
+        larga = len(absoluta) + 10 >= 260 or len(os.path.dirname(absoluta)) + 10 >= 248
+    else:
+        larga = len(absoluta) >= 260
+    return larga and not _largas_activas()
 
 
 def _exigir_tipo_ruta(ruta: Any, que: str) -> None:

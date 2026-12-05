@@ -422,6 +422,37 @@ def test_guardar_en_gpkg_conserva_las_otras_capas(tmp_path):
     assert sorted(os.listdir(tmp_path)) == ["x.gpkg"]
 
 
+def test_juego_respeta_mayusculas_en_linux(monkeypatch, tmp_path):
+    from geophis import _rutas
+
+    for nombre in ["RIOS.tif", "rios.TFW", "rios.tif.aux.xml", "riosx.tif"]:
+        (tmp_path / nombre).write_bytes(b"")
+    monkeypatch.setattr("os.path.normcase", lambda s: s)  # como posixpath
+    # RIOS.tif es otro dato en Linux; la extensión en mayúsculas sí es compañera
+    assert sorted(_rutas._juego(str(tmp_path), "rios", ".tif")) == [
+        "rios.TFW",
+        "rios.tif.aux.xml",
+    ]
+
+
+def test_gpkg_con_wal_al_lado_no_se_toca(tmp_path):
+    ruta = tmp_path / "x.gpkg"
+    _guardar(1, ruta)
+    (tmp_path / "x.gpkg-wal").write_bytes(b"cambios de QGIS")
+    antes = _contenido(tmp_path)
+    with pytest.raises(PermissionError, match=r"abierto en otro programa .*x\.gpkg-wal"):
+        _guardar(2, ruta)
+    assert _contenido(tmp_path) == antes
+
+
+def test_temporal_que_no_se_borra_avisa(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("shutil.rmtree", lambda *a, **k: None)  # Defender lo tiene abierto
+    _guardar(1, tmp_path / "x.shp")
+    monkeypatch.undo()
+    (sobra,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    assert str(sobra) in capsys.readouterr().out
+
+
 def test_ruta_larga_en_windows_no_dice_que_no_existe(monkeypatch, tmp_path):
     from geophis import _rutas
 
@@ -431,6 +462,15 @@ def test_ruta_larga_en_windows_no_dice_que_no_existe(monkeypatch, tmp_path):
     with pytest.raises(FileNotFoundError, match="demasiado larga para Windows"):
         with _rutas._traducir_errores(larga):
             raise FileNotFoundError(2, "No such file or directory")
+    # al guardar el temporal suma 10: 252 ya no cabe, aunque al leer sí
+    al_limite = str(tmp_path / ("a" * (252 - len(str(tmp_path)) - 5) + ".shp"))
+    assert len(al_limite) == 252
+    with pytest.raises(FileNotFoundError, match="demasiado larga para Windows"):
+        with _rutas._traducir_errores(al_limite, aparte=True):
+            raise FileNotFoundError(2, "No such file or directory")
+    with pytest.raises(FileNotFoundError, match="^No such file"):
+        with _rutas._traducir_errores(al_limite.replace("aaaa.shp", ".shp"), aparte=False):
+            raise FileNotFoundError("No such file")
     with pytest.raises(FileNotFoundError, match="demasiado larga para Windows"):
         geo.cargar(larga)
     # con rutas largas activas es un archivo que no existe, sin más
