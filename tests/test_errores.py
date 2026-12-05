@@ -291,8 +291,13 @@ def test_dos_capas_dicen_cual_fallo_sin_el_haz():
     [
         (OSError(28, "No space left on device"), r"^no queda espacio en el disco para escribir 'x\.gpkg'"),
         (OSError(30, "Read-only file system"), r"^'x\.gpkg' está en una unidad de solo lectura"),
-        # [WinError 112] llega en el idioma de Windows: se reconoce por el errno
-        (OSError(None, "Hay espacio insuficiente en el disco", None, 112), "no queda espacio"),
+        # [WinError 112] llega en el idioma de Windows: se reconoce por el errno.
+        # Solo en Windows Python pasa el winerror 112 a errno ENOSPC
+        pytest.param(
+            OSError(None, "Hay espacio insuficiente en el disco", None, 112),
+            "no queda espacio",
+            marks=pytest.mark.skipif(os.name != "nt", reason="winerror solo existe en Windows"),
+        ),
         (RuntimeError("sqlite3_step() failed: database or disk is full (13)"), "no queda espacio"),
     ],
 )
@@ -446,7 +451,9 @@ def test_gpkg_con_wal_al_lado_no_se_toca(tmp_path):
 
 
 def test_temporal_que_no_se_borra_avisa(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr("shutil.rmtree", lambda *a, **k: None)  # Defender lo tiene abierto
+    # Defender lo tiene abierto. Se parcha el borrado de TemporaryDirectory y no
+    # shutil.rmtree: según la versión de Python no pasa por shutil.rmtree
+    monkeypatch.setattr("tempfile.TemporaryDirectory._rmtree", classmethod(lambda *a, **k: None))
     _guardar(1, tmp_path / "x.shp")
     monkeypatch.undo()
     (sobra,) = [p for p in tmp_path.iterdir() if p.is_dir()]
