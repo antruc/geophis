@@ -7,6 +7,8 @@ las dos están en la misma capa: no pueden importarse entre sí.
 import difflib
 import errno
 import os
+import shutil
+import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from os import PathLike
@@ -21,14 +23,21 @@ _DISCO_LLENO = (
     "guarda en otra unidad"
 )
 
+_SIN_PERMISO = (
+    "sin permiso sobre '{ruta}': la carpeta es de solo lectura o el archivo "
+    "está abierto en otro programa; ciérralo y repite"
+)
+
 # OSError de Python por NÚMERO y no por texto: en Windows un [WinError 112]
 # llega en el idioma del sistema y el texto no se encuentra; el errno es el
 # mismo en Windows, Linux y macOS. Un solo argumento al reemitir: con
 # OSError(errno, texto) el mensaje empieza con [Errno 28] y _prefijar no lo toca.
 _ERRNO_ES = {
     errno.ENOSPC: _DISCO_LLENO,
-    # Windows da EACCES (ya cubierto por "Permission denied"); esto es Linux y
-    # macOS, que monta de solo lectura los USB en NTFS
+    # un archivo abierto en otro programa da [WinError 32] en el idioma de
+    # Windows, sin "Permission denied" en el texto; el errno sí es EACCES
+    errno.EACCES: _SIN_PERMISO,
+    # Linux y macOS, que montan de solo lectura los USB en NTFS (Windows da EACCES)
     errno.EROFS: "'{ruta}' está en una unidad de solo lectura: guarda en otra carpeta",
 }
 
@@ -46,11 +55,7 @@ _ERRORES_ES = {
         "'{ruta}' no es un formato que se pueda leer, o el archivo está dañado "
         "o incompleto (un .shp necesita su .shx y su .dbf al lado)",
     ),
-    "Permission denied": (
-        PermissionError,
-        "sin permiso sobre '{ruta}': la carpeta es de solo lectura o el archivo "
-        "está abierto en otro programa; ciérralo y repite",
-    ),
+    "Permission denied": (PermissionError, _SIN_PERMISO),
     "Attempt to write non-": (
         ValueError,
         "'{ruta}' admite un solo tipo de geometría y la capa los mezcla: separa "
@@ -93,6 +98,166 @@ def _traducir_errores(ruta: Any) -> Iterator[None]:
         if isinstance(e, DataLayerError):  # FeatureError hereda de esta
             raise ValueError(f"GDAL no pudo con '{ruta}': {texto}") from e
         raise
+
+
+# Archivos que forman un mismo dato: al reemplazarlo se va el juego entero, si
+# no un .tif.aux.xml viejo da estadísticas de otro raster. ArcGIS (.sbn, .fix,
+# .atx...) y QGIS (.qix, .qmd) dejan índices junto al .shp: con un .sbn
+# desfasado ArcGIS oculta entidades, y un .prj viejo daría CRS a una capa que
+# no lo tiene. Fuera el *.sr.lock: es ArcGIS abierto.
+_JUEGO = {
+    ".shp": {
+        ".shp",
+        ".shx",
+        ".dbf",
+        ".prj",
+        ".cpg",
+        ".qix",
+        ".sbn",
+        ".sbx",
+        ".fbn",
+        ".fbx",
+        ".fix",
+        ".atx",
+        ".ain",
+        ".aih",
+        ".idm",
+        ".ind",
+        ".ixs",
+        ".mxs",
+        ".qmd",
+        ".shp.xml",
+    },
+    ".tab": {".tab", ".dat", ".map", ".id", ".ind"},
+    ".gml": {".gml", ".xsd", ".gfs"},
+    ".tif": {".tif", ".tif.aux.xml", ".tif.ovr", ".tfw"},
+    ".tiff": {".tiff", ".tiff.aux.xml", ".tiff.ovr", ".tfw"},
+    ".png": {".png", ".png.aux.xml"},
+}
+
+# GDAL añade la capa a lo que ya hay: `guardar` sobre un .gpkg deja las demás
+# capas. Se copia el anterior al temporal para no perderlas.
+_MULTICAPA = {".gpkg", ".kml"}
+
+
+def _juego(carpeta: str, base: str, ext: str) -> list[str]:
+    """Nombres en `carpeta` que forman el dato `base` + `ext` (ignora mayúsculas)."""
+    sufijos = _JUEGO.get(ext, {ext})
+    prefijo = base.lower() + "."
+    nombres = []
+    for nombre in os.listdir(carpeta):
+        n = nombre.lower()
+        if not n.startswith(prefijo):
+            continue
+        resto = n[len(base) :]
+        # .atx de ArcGIS va por campo: capa.CAMPO.atx
+        atx = ext == ".shp" and resto.endswith(".atx") and resto.count(".") == 2
+        if resto in sufijos or atx:
+            nombres.append(nombre)
+    return nombres
+
+
+def _reemplazar(nuevo: str, carpeta: str, viejos: list[str]) -> None:
+    """Pone en `carpeta` los archivos de `nuevo` en lugar de `viejos`.
+
+    `nuevo` está en la misma unidad que `carpeta`: todo son renombres, que no
+    piden espacio libre. Los viejos se apartan primero dentro de `nuevo` (que
+    después se borra con todo) y, si algo falla a medio camino (un .dbf
+    abierto en ArcGIS), cada archivo vuelve a su sitio (`_deshacer`): no queda
+    un dato a medias ni el .shp nuevo con el .dbf viejo.
+    """
+    archivos = os.listdir(nuevo)
+    apartado = os.path.join(nuevo, "~anterior")
+    os.mkdir(apartado)
+    apartados: list[str] = []
+    puestos: list[str] = []
+    try:
+        for nombre in viejos:
+            os.replace(os.path.join(carpeta, nombre), os.path.join(apartado, nombre))
+            apartados.append(nombre)
+        for nombre in archivos:
+            os.replace(os.path.join(nuevo, nombre), os.path.join(carpeta, nombre))
+            puestos.append(nombre)
+    except OSError:
+        _deshacer(nuevo, carpeta, apartados, puestos)
+        raise
+
+
+def _deshacer(nuevo: str, carpeta: str, apartados: list[str], puestos: list[str]) -> None:
+    """Devuelve los anteriores a `carpeta` y quita los nuevos que ya estaban puestos.
+
+    Un archivo a la vez y sin cortarse: si uno no vuelve (Defender analiza el
+    nuevo que tendría que pisar), los demás sí. Los anteriores van primero y
+    pisan a los nuevos del mismo nombre. Lo que no volvió sale de `nuevo`,
+    que se borra al terminar, y un aviso dice dónde quedó.
+    """
+    apartado = os.path.join(nuevo, "~anterior")
+    sin_volver = []
+    for nombre in apartados:
+        try:
+            os.replace(os.path.join(apartado, nombre), os.path.join(carpeta, nombre))
+        except OSError:
+            sin_volver.append(nombre)
+    # un nuevo cuyo anterior no volvió también se retira: mejor un dato que se
+    # ve roto (sin .shp) que el .shp nuevo con el .dbf viejo, que abre sin error
+    vueltos = {n.lower() for n in apartados if n not in sin_volver}
+    sobran = []
+    for nombre in puestos:
+        if nombre.lower() in vueltos:
+            continue  # ya lo pisó el anterior
+        try:
+            os.replace(os.path.join(carpeta, nombre), os.path.join(nuevo, nombre))
+        except OSError:
+            sobran.append(nombre)
+    if sin_volver:
+        rescate = nuevo + "-anterior"
+        os.replace(apartado, rescate)
+        print(
+            f"Aviso: no se pudo devolver {sin_volver} a '{carpeta}'; el anterior "
+            f"está en '{rescate}': cópialo de ahí"
+        )
+    if sobran:
+        print(f"Aviso: en '{carpeta}' quedaron {sobran} del archivo nuevo: bórralos")
+
+
+@contextmanager
+def _escribir_aparte(ruta: Any) -> Iterator[str]:
+    """Ruta donde escribir `ruta` sin tocar la anterior hasta el final.
+
+        with _escribir_aparte(ruta) as tmp:
+            gdf.to_file(tmp)
+
+    Se escribe en una carpeta temporal dentro de la carpeta destino, con el
+    mismo nombre (GDAL nombra la capa por él). Solo si la escritura termina, el
+    archivo nuevo y sus compañeros toman el lugar de los anteriores. Si el
+    disco se llena o el archivo está abierto en otro programa, el anterior
+    queda como estaba. Los errores salen en español (`_traducir_errores`).
+
+    No en %TEMP%: en otra unidad el último paso sería una copia que puede
+    llenar el disco a medias; en la misma son renombres, que no piden espacio.
+    Un .gpkg o .kml que ya existe se copia antes, y la copia sí pide espacio
+    para los dos.
+    """
+    if _es_remota(ruta):
+        with _traducir_errores(ruta):
+            yield str(ruta)
+        return
+    carpeta, nombre = os.path.split(os.path.abspath(str(ruta)))
+    base, ext = os.path.splitext(nombre)
+    ext = ext.lower()
+    # ponytail: el temporal alarga la ruta 10 caracteres; una ruta de 250 a 259
+    # en Windows sin rutas largas sale "no existe" y no "demasiado larga"
+    with (
+        _traducir_errores(ruta),
+        tempfile.TemporaryDirectory(
+            prefix="~", dir=carpeta, ignore_cleanup_errors=True
+        ) as tmp,
+    ):
+        destino = os.path.join(tmp, nombre)
+        if ext in _MULTICAPA and os.path.exists(ruta):
+            shutil.copy2(ruta, destino)
+        yield destino
+        _reemplazar(tmp, carpeta, _juego(carpeta, base, ext))
 
 
 def _es_remota(ruta: Any) -> bool:

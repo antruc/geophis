@@ -36,7 +36,7 @@ from rasterio import Affine
 from rasterio.enums import Resampling
 
 from ._salida import _mostrar
-from ._rutas import _exigir_salida
+from ._rutas import _escribir_aparte, _exigir_salida
 from .proyeccion import _a_crs
 from .raster import _tinta_de_contorno, rasterizar, remuestrear
 
@@ -545,7 +545,8 @@ def lamina(
         y += int(t_ley * 1.4)
 
     os.makedirs(os.path.dirname(os.path.abspath(ruta)), exist_ok=True)
-    lienzo.save(ruta, format="PNG")
+    with _escribir_aparte(ruta) as tmp:
+        lienzo.save(tmp, format="PNG")
     salida = {
         "ruta": os.fspath(ruta),
         "ancho": ancho_px,

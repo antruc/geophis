@@ -66,7 +66,7 @@ from .metrologia import (
     _pendiente_espuria,
     _redondear_limpio,
 )
-from ._rutas import _exigir_archivo, _exigir_salida, _traducir_errores
+from ._rutas import _escribir_aparte, _exigir_archivo, _exigir_salida, _traducir_errores
 from .proyeccion import _a_crs, _exigir_crs, _exigir_proyectado, _no_vacia, _nulas, _tipos
 from ._salida import _mostrar
 
@@ -246,7 +246,7 @@ def guardar_raster(
         "width": arr.shape[2],
     }
     os.makedirs(os.path.dirname(os.path.abspath(ruta)), exist_ok=True)
-    with _traducir_errores(ruta), rasterio.open(ruta, "w", **perfil) as dst:
+    with _escribir_aparte(ruta) as tmp, rasterio.open(tmp, "w", **perfil) as dst:
         dst.write(arr.astype(dtype))
         for i, nombre in enumerate(nombres or (), start=1):
             dst.set_band_description(i, nombre)
@@ -3019,14 +3019,17 @@ def vista_previa(
     # un PNG sin georreferencia es a proposito: es para verlo, no para SIG
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", rasterio.errors.NotGeoreferencedWarning)
-        with rasterio.open(
-            ruta,
-            "w",
-            driver="PNG",
-            height=img.shape[0],
-            width=img.shape[1],
-            count=1,
-            dtype="uint8",
-        ) as destino:
+        with (
+            _escribir_aparte(ruta) as tmp,
+            rasterio.open(
+                tmp,
+                "w",
+                driver="PNG",
+                height=img.shape[0],
+                width=img.shape[1],
+                count=1,
+                dtype="uint8",
+            ) as destino,
+        ):
             destino.write(img, 1)
     return img

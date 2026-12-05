@@ -4,7 +4,6 @@ import csv
 import html
 import os
 import re
-import shutil
 import tempfile
 import unicodedata
 import warnings
@@ -34,7 +33,7 @@ from .proyeccion import (
     _no_vacia,
     calcular_coordenadas,
 )
-from ._rutas import _exigir_archivo, _exigir_salida, _traducir_errores
+from ._rutas import _escribir_aparte, _exigir_archivo, _exigir_salida, _traducir_errores
 from ._salida import _callado, _mostrar
 
 # Formatos que exigen WGS84 lon/lat (EPSG:4326) y driver propio de GDAL.
@@ -732,47 +731,6 @@ def _validar_anchos(
     return salida
 
 
-# Lo que acompaña a un .shp: lo que escribe GDAL y los índices y metadatos de
-# ArcGIS (.sbn, .fix, .atx...) y QGIS (.qix, .qmd). Viejos describen la capa
-# anterior: con un .sbn desfasado ArcGIS oculta entidades, y un .prj viejo
-# daría CRS a una capa que no lo tiene. Fuera el *.sr.lock: es ArcGIS abierto.
-_AUXILIARES_SHP = {
-    ".shp",
-    ".shx",
-    ".dbf",
-    ".prj",
-    ".cpg",
-    ".qix",
-    ".sbn",
-    ".sbx",
-    ".fbn",
-    ".fbx",
-    ".fix",
-    ".atx",
-    ".ain",
-    ".aih",
-    ".idm",
-    ".ind",
-    ".ixs",
-    ".mxs",
-    ".qmd",
-    ".shp.xml",
-}
-
-
-def _borrar_shp(carpeta: str, base: str) -> None:
-    """Borra el shapefile `base` y sus auxiliares en `carpeta` (ignora mayúsculas)."""
-    prefijo = base.lower() + "."
-    for nombre in os.listdir(carpeta):
-        n = nombre.lower()
-        if not n.startswith(prefijo):
-            continue
-        resto = n[len(base) :]
-        # .atx de ArcGIS va por campo: capa.CAMPO.atx
-        if resto in _AUXILIARES_SHP or (resto.endswith(".atx") and resto.count(".") == 2):
-            os.remove(os.path.join(carpeta, nombre))
-
-
 def guardar(
     gdf: gpd.GeoDataFrame,
     ruta: str | PathLike[str],
@@ -853,17 +811,13 @@ def guardar(
     if ext == ".shp" or anchos:
         posiciones = _validar_anchos(gdf, anchos or {}, ext)
         gdf = _sanear_campos(gdf, "SHP")  # después: `anchos` usa los nombres de antes
-        # se escribe aparte y se mueve al final: si un valor no cabe, la ruta
-        # no queda con un .shp a medias ni con los anchos por defecto
-        with tempfile.TemporaryDirectory() as tmp:
-            base = os.path.splitext(os.path.basename(str(ruta)))[0]
-            with _traducir_avisos(), _traducir_errores(ruta):
-                gdf.to_file(os.path.join(tmp, base + ".shp"))
+        # aparte también si un valor no cabe: la ruta no queda con los anchos
+        # por defecto
+        with _escribir_aparte(ruta) as tmp:
+            with _traducir_avisos():
+                gdf.to_file(tmp)
             if posiciones:
-                _fijar_anchos_dbf(os.path.join(tmp, base + ".dbf"), posiciones)
-            _borrar_shp(carpeta, base)
-            for nombre in os.listdir(tmp):
-                shutil.move(os.path.join(tmp, nombre), os.path.join(carpeta, nombre))
+                _fijar_anchos_dbf(os.path.splitext(tmp)[0] + ".dbf", posiciones)
         if _mostrar():
             extra = f", anchos {pedidos}" if pedidos else ""
             print(f"guardar: '{ruta}' {len(gdf)} entidades{extra}")
@@ -919,13 +873,13 @@ def guardar(
             if ext == ".kmz":
                 _escribir_kmz(gdf, ruta, opciones)
             else:
-                with _traducir_avisos(), _traducir_errores(ruta):
-                    gdf.to_file(ruta, driver=_DRIVERS_GEO[ext], **opciones)
+                with _traducir_avisos(), _escribir_aparte(ruta) as tmp:
+                    gdf.to_file(tmp, driver=_DRIVERS_GEO[ext], **opciones)
     else:
         if ext == ".dxf":
             gdf = _a_esquema_dxf(gdf, ruta)
-        with _traducir_avisos(), _traducir_errores(ruta):
-            gdf.to_file(ruta)
+        with _traducir_avisos(), _escribir_aparte(ruta) as tmp:
+            gdf.to_file(tmp)
 
     if _mostrar():
         print(f"guardar: '{ruta}' {len(gdf)} entidades")
@@ -1207,20 +1161,24 @@ def _escribir_kmz(
     Earth lo sigue; los visores web y ArcGIS no, y muestran el KMZ vacío. Se
     escribe el KML aparte y se comprime con el nombre que todos buscan.
     """
+    # el .kml intermedio va en %TEMP%: en la carpeta aparte se movería al destino
     with tempfile.TemporaryDirectory() as tmp:
         kml = os.path.join(tmp, os.path.splitext(os.path.basename(str(ruta)))[0] + ".kml")
         with _traducir_avisos(), _traducir_errores(ruta):
             gdf.to_file(kml, driver="LIBKML", **opciones)
-        with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as z:
+        with (
+            _escribir_aparte(ruta) as kmz,
+            zipfile.ZipFile(kmz, "w", zipfile.ZIP_DEFLATED) as z,
+        ):
             z.write(kml, "doc.kml")
 
 
 def _a_esquema_dxf(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
-    """Deja solo las columnas que DXF admite y borra el .dxf previo.
+    """Deja solo las columnas que DXF admite.
 
     El driver DXF tiene esquema fijo: con cualquier otra columna GDAL falla con
-    "Error adding field". Y no sobrescribe: sobre un .dxf existente falla con
-    "CreateLayer() not supported". Los demás formatos sí sobrescriben.
+    "Error adding field". Tampoco sobrescribe ("CreateLayer() not supported"),
+    pero `_escribir_aparte` siempre le da un archivo nuevo.
     """
     fuera = [c for c in gdf.columns if c != gdf.geometry.name and c not in _CAMPOS_DXF]
     if fuera:
@@ -1229,8 +1187,6 @@ def _a_esquema_dxf(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> gpd.GeoD
             "Lo que distinga entidades en CAD va en la columna `Layer`"
         )
         gdf = gdf.drop(columns=fuera)
-    if os.path.exists(ruta):
-        os.remove(ruta)
     return gdf
 
 
@@ -1260,11 +1216,12 @@ def exportar_tabla(
         tabla = pd.DataFrame(gdf.drop(columns=gdf.geometry.name))
     else:
         tabla = pd.DataFrame(gdf)
-    if ext == ".csv":
-        # con BOM: sin el, Excel en Windows lee cp1252 y `°` sale `Â°`
-        tabla.to_csv(ruta, index=False, encoding="utf-8-sig")
-    else:
-        _escribir_xlsx(tabla, ruta, hoja)
+    with _escribir_aparte(ruta) as tmp:  # el caso común: el archivo abierto en Excel
+        if ext == ".csv":
+            # con BOM: sin el, Excel en Windows lee cp1252 y `°` sale `Â°`
+            tabla.to_csv(tmp, index=False, encoding="utf-8-sig")
+        else:
+            _escribir_xlsx(tabla, tmp, hoja)
     if _mostrar():
         print(f"exportar_tabla: '{ruta}' {len(tabla)} filas, {len(tabla.columns)} campos")
     return ruta

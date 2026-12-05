@@ -1,6 +1,8 @@
 """Los errores comunes salen en español y dicen qué hacer, no el texto de GDAL."""
 
+import errno
 import os
+import pkgutil
 import traceback
 
 import geopandas as gpd
@@ -301,6 +303,123 @@ def test_errores_del_sistema_salen_en_espanol(error, mensaje):
         with _traducir_errores("x.gpkg"):
             raise error
     assert len(e.value.args) == 1  # si no, _prefijar no pone la función delante
+
+
+def _capa(n):
+    return gpd.GeoDataFrame({"id": [n]}, geometry=[Point(500000, 2000000)], crs=UTM)
+
+
+def _guardar(n, ruta):
+    geo.guardar(_capa(n), ruta)
+
+
+def _tabla(n, ruta):
+    geo.exportar_tabla(_capa(n), ruta)
+
+
+def _raster(n, ruta):
+    geo.guardar_raster(np.full((5, 5), float(n)), ruta, TF, UTM)
+
+
+def _contenido(carpeta):
+    return {n: (carpeta / n).read_bytes() for n in os.listdir(carpeta)}
+
+
+_VECTOR = [".shp", ".gpkg", ".geojson", ".kml", ".gpx", ".dxf", ".tab", ".gml", ".fgb"]
+
+
+@pytest.mark.parametrize(
+    "ext, objetivo, escribir",
+    [(ext, "geopandas.GeoDataFrame.to_file", _guardar) for ext in _VECTOR]
+    + [
+        (".kmz", "zipfile.ZipFile", _guardar),
+        (".csv", "pandas.DataFrame.to_csv", _tabla),
+        (".xlsx", "pandas.ExcelWriter", _tabla),
+        (".tif", "rasterio.open", _raster),
+    ],
+)
+def test_disco_lleno_no_toca_el_anterior(monkeypatch, tmp_path, ext, objetivo, escribir):
+    # la unidad destino llena y %TEMP% no: en una USB, lo que falla es escribir ahí
+    ruta = tmp_path / f"x{ext}"
+    escribir(1, ruta)
+    antes = _contenido(tmp_path)
+    original = pkgutil.resolve_name(objetivo)
+
+    def usb_llena(*a, **k):
+        for x in a:
+            if isinstance(x, (str, os.PathLike)) and str(x).startswith(str(tmp_path)):
+                # como el de verdad: el archivo ya se abrió (vacío) y queda a medias
+                with open(x, "wb") as f:
+                    f.write(b"a medias")
+                raise OSError(errno.ENOSPC, "No space left on device")
+        return original(*a, **k)
+
+    monkeypatch.setattr(objetivo, usb_llena)
+    with pytest.raises(OSError, match=r"^\w+: no queda espacio"):
+        escribir(2, ruta)
+    monkeypatch.undo()
+    assert _contenido(tmp_path) == antes  # ni tocado ni con la carpeta temporal suelta
+
+
+def test_shp_abierto_en_otro_programa_queda_intacto(monkeypatch, tmp_path):
+    ruta = tmp_path / "x.shp"
+    _guardar(1, ruta)
+    antes = _contenido(tmp_path)
+    replace = os.replace
+
+    def abierto(origen, destino):
+        # [WinError 32]: texto en el idioma de Windows, errno EACCES. Falla al poner
+        # el .dbf nuevo: el anterior ya está apartado y tiene que volver
+        carpeta = os.path.basename(os.path.dirname(origen))
+        if carpeta.startswith("~") and carpeta != "~anterior" and origen.endswith(".dbf"):
+            raise PermissionError(errno.EACCES, "El proceso no tiene acceso al archivo")
+        replace(origen, destino)
+
+    monkeypatch.setattr("os.replace", abierto)
+    with pytest.raises(PermissionError, match=r"^guardar: sin permiso sobre .*ciérralo"):
+        _guardar(2, ruta)
+    monkeypatch.undo()
+    assert _contenido(tmp_path) == antes
+
+
+def test_doble_fallo_no_borra_el_anterior(monkeypatch, tmp_path, capsys):
+    # el .shp nuevo se pone, ArcGIS bloquea el .shx y, al deshacer, Defender no
+    # deja que el .shp anterior pise al nuevo
+    ruta = tmp_path / "x.shp"
+    _guardar(1, ruta)
+    antes = _contenido(tmp_path)
+    replace, listdir = os.replace, os.listdir
+
+    def bloqueado(origen, destino):
+        carpeta = os.path.basename(os.path.dirname(origen))
+        temporal = carpeta.startswith("~") and carpeta != "~anterior"
+        poner_shx = temporal and origen.endswith(".shx")
+        devolver_shp = carpeta == "~anterior" and origen.endswith(".shp")
+        if poner_shx or devolver_shp:
+            raise PermissionError(errno.EACCES, "El proceso no tiene acceso al archivo")
+        replace(origen, destino)
+
+    monkeypatch.setattr("os.replace", bloqueado)
+    monkeypatch.setattr("os.listdir", lambda p: sorted(listdir(p)))  # .shp antes que .shx
+    with pytest.raises(PermissionError, match=r"^guardar: sin permiso"):
+        _guardar(2, ruta)
+    monkeypatch.undo()
+    (rescate,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    assert (rescate / "x.shp").read_bytes() == antes["x.shp"]
+    assert str(rescate) in capsys.readouterr().out
+    # sin el .shp nuevo: el .dbf viejo con la geometría nueva abriría sin error
+    assert not (tmp_path / "x.shp").exists()
+    for nombre, datos in antes.items():  # el resto volvió
+        if nombre != "x.shp":
+            assert (tmp_path / nombre).read_bytes() == datos
+
+
+def test_guardar_en_gpkg_conserva_las_otras_capas(tmp_path):
+    ruta = tmp_path / "x.gpkg"
+    _capa(1).to_file(ruta, layer="otra")
+    _guardar(2, ruta)
+    assert sorted(geo.listar_capas(ruta)) == ["otra", "x"]
+    assert sorted(os.listdir(tmp_path)) == ["x.gpkg"]
 
 
 def test_ruta_larga_en_windows_no_dice_que_no_existe(monkeypatch, tmp_path):
