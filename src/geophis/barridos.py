@@ -1398,7 +1398,7 @@ def juzgar_clasificaciones(
     for nombre, (_, metodo, h) in candidatas.items():
         if metodo not in ("tin", "spline", "tps", "malla"):
             raise ValueError(
-                f"{nombre}: metodo '{metodo}', usa 'tin', 'spline' o 'malla'"
+                f"{nombre}: metodo '{metodo}', usa 'spline'/'tps', 'tin' o 'malla'"
             )
         if not h > 0:
             raise ValueError(f"{nombre}: h {h} tiene que ser > 0")

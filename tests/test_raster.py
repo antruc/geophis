@@ -406,6 +406,19 @@ def test_acondicionar_mde_sin_nodata_reporta_cero(tmp_path, capsys):
     assert "0.00 ha sin dato parcheadas" in capsys.readouterr().out
 
 
+def test_acondicionar_mde_mostrar_false_no_calla_el_aviso(tmp_path, capsys, monkeypatch):
+    # el hueco que llega al agua es un defecto, no reporte: sale sin `geo.MOSTRAR`
+    monkeypatch.setattr(geo, "MOSTRAR", False)
+    z = np.add.outer(np.arange(20.0), np.arange(20.0))
+    z[:3, :3] = np.nan
+    ruta = tmp_path / "mde.tif"
+    geo.guardar_raster(z, ruta, Affine(10, 0, 0, 0, -10, 200), UTM)
+    geo.acondicionar_mde(ruta)
+    salida = capsys.readouterr().out
+    assert "Aviso acondicionar_mde: 0.09 ha" in salida
+    assert "sin dato parcheadas" not in salida  # la linea de reporte si se calla
+
+
 def test_etiquetar_laderas_una_region():
     acc = np.zeros((4, 4))  # nada supera el umbral => una sola ladera
     etiquetas, n = geo.etiquetar_laderas(acc, umbral=10)

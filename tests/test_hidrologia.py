@@ -406,6 +406,16 @@ def test_delimitar_cuenca_acepta_una_ZONA_y_mide_su_desague(valle, capsys):
     assert por_zona.area.sum() == pytest.approx(por_punto.area.sum())
 
 
+@pytest.mark.parametrize("funcion", ["delimitar_cuenca", "orden_cauces"])
+def test_umbral_sin_cauce_falla_en_espanol(valle, funcion):
+    # la guarda vive en `_mascara_cauce`: antes delimitar_cuenca tronaba con un
+    # IndexError de pysheds y orden_cauces devolvia "Strahler 1 a 0" en silencio
+    punto = gpd.GeoDataFrame(geometry=[Point(500_105, 1_999_905)], crs=UTM)
+    args = (valle, punto) if funcion == "delimitar_cuenca" else (valle,)
+    with pytest.raises(ValueError, match="ninguna celda de cauce"):
+        getattr(geo, funcion)(*args, umbral=1e9)
+
+
 def test_delimitar_cuenca_avisa_si_la_zona_tiene_dos_salidas(tmp_path, capsys):
     """El techo escrito: una zona que drena por dos sitios devuelve la mayor.
 

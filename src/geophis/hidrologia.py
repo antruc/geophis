@@ -157,17 +157,19 @@ def acondicionar_mde(mde_path: str | PathLike[str]) -> tuple["Grid", "Raster"]:
         # escribir un .tif intermedio. El viewfinder lleva affine, crs y shape,
         # que es todo lo que pysheds necesita del original.
         dem = Raster(rellenar_nodata(arr).astype(np.float32), dem.viewfinder)
+    res = abs(dem.viewfinder.affine.a)
+    ha = sin_dato * res**2 / 10_000
     if _mostrar():
-        res = abs(dem.viewfinder.affine.a)
-        ha = sin_dato * res**2 / 10_000
         print(f"acondicionar_mde: {ha:.2f} ha sin dato parcheadas")
-        if ha:
-            # el diagnostico completo lo da interpolar_mde, que conoce las curvas
-            # y el cuadro; aqui solo se avisa de que el hueco llego hasta el agua
-            print(
-                "   Rellenadas con el vecino más cercano: la red ahí es geometría "
-                "inventada.\n   Haz: da más curvas (aviso de `interpolar_mde`)."
-            )
+    if ha:
+        # FUERA de `geo.MOSTRAR`: es un defecto de la salida, no reporte. El
+        # diagnostico completo lo da interpolar_mde, que conoce las curvas y el
+        # cuadro; aqui solo se avisa de que el hueco llego hasta el agua.
+        print(
+            f"Aviso acondicionar_mde: {ha:.2f} ha sin dato rellenadas con el vecino "
+            "más cercano: la red ahí es geometría inventada.\n"
+            "   Haz: da más curvas (aviso de `interpolar_mde`)."
+        )
 
     # OJO al leer la salida: el mensaje de arriba cuenta NaN SIN DATO DE ORIGEN,
     # no depresiones. Estas tres lineas si rellenan depresiones y no informan de
@@ -594,7 +596,15 @@ def _mascara_cauce(acumulacion: npt.NDArray[Any], umbral: float, fdir: "Raster")
     """
     from pysheds.sview import Raster
 
-    return Raster(np.asarray(acumulacion) > umbral, fdir.viewfinder)
+    cauce = np.asarray(acumulacion) > umbral
+    # aqui y no en cada llamador: sin esto `delimitar_cuenca` truena con un
+    # IndexError de pysheds y `orden_cauces` devuelve "Strahler 1 a 0" sin avisar
+    if not cauce.any():
+        raise ValueError(
+            f"ninguna celda de cauce con umbral {umbral:g} celdas (la acumulación "
+            f"máxima es {np.asarray(acumulacion).max():.0f}): baja el umbral"
+        )
+    return Raster(cauce, fdir.viewfinder)
 
 
 def red_drenaje(
