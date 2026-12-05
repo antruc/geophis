@@ -317,6 +317,16 @@ Un sondeo llamó a las 150 funciones públicas con entradas malas pero comunes (
 - **Lo que no se reconoce sale tal cual.** Convertir cualquier excepción en `ValueError` escondería los defectos de geophis detrás de un "error del usuario". Un error en inglés que quede es un defecto y se corrige donde nace.
 - **Los `TypeError` propios pasan a `ValueError`.** Eran en español, pero la promesa (y Nahual, que atrapa `ValueError`) dice `ValueError`. Los de archivo siguen siendo `OSError` y los de red `RuntimeError`.
 - **Lo que la envoltura no puede saber va en la función**: geometrías nulas (`_nulas`, con `Haz: limpiar_vacias`), capa vacía (`_no_vacia`), carpeta sin shapefiles (GDAL decía "Permission denied"), clases enteras en `limpiar_moteado` y `combinar_categorias`, y ceros que dividen.
+- **Los errores del sistema se reconocen por errno, no por texto.** Disco lleno (ENOSPC), solo lectura (EROFS) y archivo abierto (EACCES): un `[WinError 32]` o `[WinError 112]` llega en el idioma de Windows, sin "Permission denied" en el texto. Una ruta de 260 caracteres o más en Windows sin rutas largas decía "no existe el archivo" aunque la carpeta existiera; ahora dice "demasiado larga", solo si `RtlAreLongPathsEnabled` está apagado. Un GeoTIFF que llena el disco sigue saliendo tal cual: libtiff no trae errno ni el texto del sistema.
+
+### Sobrescribir sin perder el anterior
+
+Al guardar sobre un archivo existente, el anterior se borraba o se vaciaba antes de escribir el nuevo: si la USB se llenaba a medio camino se perdían los dos.
+
+- **Se escribe aparte y se reemplaza con renombres.** La carpeta temporal va dentro de la carpeta destino, no en %TEMP%: en otra unidad el último paso es una copia que puede llenar el disco a medias (así fallaban shp y kmz en una USB); en la misma son renombres, que no piden espacio. Si un renombre falla (un .dbf abierto en ArcGIS), cada archivo vuelve a su sitio uno por uno; lo que no puede volver queda en `~...-anterior` con aviso, en vez de borrarse.
+- **Se reemplaza el juego entero**: auxiliares del .shp, .dat/.map/.id del .tab, .xsd/.gfs del .gml, .tif.aux.xml del ráster. Un .aux.xml viejo daría estadísticas de otro ráster. El nombre se compara con `os.path.normcase`, como el sistema: en Linux `RIOS.tif` y `rios.tif` son dos archivos y guardar uno borraba el otro. La extensión, sin mayúsculas: GDAL toma `CAPA.SHX` como compañero de `CAPA.shp`.
+- **.gpkg y .kml conservan sus otras capas**: el anterior se copia al temporal primero, y ahí el disco necesita espacio para los dos. Un .gpkg con su `-wal` o `-journal` al lado falla antes de copiarlo: la copia no lleva esos cambios, y en Linux y macOS el `-wal` viejo quedaba junto al .gpkg nuevo.
+- **Costo:** el temporal alarga la ruta 10 caracteres, por eso al guardar el límite de Windows sin rutas largas es unos 250 y no 260.
 
 ## 8. Rutas
 
