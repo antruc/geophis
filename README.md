@@ -2,7 +2,7 @@
 
 **Una función en español por tarea SIG, del shapefile y las curvas de nivel a
 las hectáreas por clase de una memoria técnica. Scripts que se leen como la
-tarea y que una IA puede escribir por ti**
+tarea y que una IA puede escribir por ti.**
 
 [![PyPI](https://img.shields.io/pypi/v/geophis)](https://pypi.org/project/geophis/)
 ![Python 3.11 a 3.14](https://img.shields.io/badge/python-3.11%20a%203.14-3776AB?logo=python&logoColor=white)
@@ -26,9 +26,9 @@ tarea y que una IA puede escribir por ti**
 
 ## Para qué sirve
 
-Para automatizar el trabajo forestal y territorial que termina en un entregable: shapefiles, rásters y cifras de superficie. En vez de repetir clics en QGIS o ArcGIS, escribes un script que se lee como la tarea (`cargar`, `recortar`, `interpolar_mde`, `calcular_pendiente`, `guardar`) y lo vuelves a correr cuando cambia un dato. Por debajo usa geopandas y shapely (vector), rasterio (ráster), pyproj (proyecciones) y scipy (análisis espacial), sin que tengas que repetir su sintaxis
+Para automatizar el trabajo forestal y territorial que termina en un entregable: shapefiles, rásters y cifras de superficie. En vez de repetir clics en QGIS o ArcGIS, escribes un script que se lee como la tarea (`cargar`, `recortar`, `interpolar_mde`, `calcular_pendiente`, `guardar`) y lo vuelves a correr cuando cambia un dato. Por debajo usa geopandas y shapely (vector), rasterio (ráster), pyproj (proyecciones) y scipy (análisis espacial), sin que tengas que repetir su sintaxis.
 
-Úsala cuando repites el mismo proceso en cada predio, o cambia un dato y hay que rehacer el MDE, la pendiente y las superficies
+Úsala cuando repites el mismo proceso en cada predio, o cambia un dato y hay que rehacer el MDE, la pendiente y las superficies.
 
 **Qué cubre:**
 
@@ -46,15 +46,15 @@ Para automatizar el trabajo forestal y territorial que termina en un entregable:
 - Terreno inventado: el MDE no extrapola fuera de las curvas, deja sin dato y avisa cuántas hectáreas quedaron así
 - Errores en español que dicen qué falló y cómo arreglarlo, en vez de un error técnico de GDAL en inglés
 
-**Cifras que se pueden defender.** Los números que el script no decide (resolución del MDE, umbrales, superficie mínima de una mancha) se miden desde tus propios datos o se derivan de lo que tú declaras (la escala, los rangos), no se copian de otro predio. Si alguno quedó sin elegir, la comprobación que exige `GEOPHIS.md` detiene el script, y la librería imprime en consola de dónde salió cada número para revisarlo
+**Cifras que se pueden defender.** Los números que el script no decide (resolución del MDE, umbrales, superficie mínima de una mancha) se miden desde tus propios datos o se derivan de lo que tú declaras (la escala, los rangos), no se copian de otro predio. Si alguno quedó sin elegir, la comprobación que exige `GEOPHIS.md` detiene el script, y la librería imprime en consola de dónde salió cada número para revisarlo.
 
-No hace teledetección clasificada ni geocodificación, ni se conecta con SIG de escritorio. Solo usa internet para bajar Sentinel-2 desde Earth Search
+No hace teledetección clasificada ni geocodificación, ni se conecta con SIG de escritorio. Solo usa internet para bajar Sentinel-2 desde Earth Search.
 
-**¿Necesitas una app simple para convertir archivos?** [Nahual](https://github.com/antruc/nahual) usa geophis para pasar de shp a kml, de gpx a shp, de Excel a kmz y más, en Windows y Linux, sin escribir código
+**¿Necesitas una app simple para convertir archivos?** [Nahual](https://github.com/antruc/nahual) usa geophis para pasar de shp a kml, de gpx a shp, de Excel a kmz y más, en Windows y Linux, sin escribir código.
 
 ## Instalación
 
-Requiere Python 3.11 a 3.14. Python 3.15 todavía no: una dependencia (scikit-image) no publica versión para 3.15
+Requiere Python 3.11 a 3.14. Python 3.15 todavía no: una dependencia (scikit-image) no publica versión para 3.15.
 
 ```bash
 pip install geophis
@@ -68,7 +68,7 @@ En Windows, si `pip` no se reconoce, usa `py -m pip install geophis`
 
 ## Scripts hechos con IA
 
-**¿Se puede automatizar el trabajo SIG con una IA, en español?** Sí: le pides la tarea a Claude, ChatGPT u otro asistente en lenguaje normal, y te devuelve un script de geophis que corres en tu equipo con tus propios datos. Basta con darle [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md) como contexto: trae todas las funciones con su firma y sus trampas, más las reglas de trabajo
+**¿Se puede automatizar el trabajo SIG con una IA, en español?** Sí: le pides la tarea a Claude, ChatGPT u otro asistente en lenguaje normal, y te devuelve un script de geophis que corres en tu equipo con tus propios datos. Basta con darle [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md) como contexto: trae todas las funciones con su firma y sus trampas, más las reglas de trabajo.
 
 **En un chat (Claude Desktop, ChatGPT u otro):**
 
@@ -77,7 +77,7 @@ En Windows, si `pip` no se reconoce, usa `py -m pip install geophis`
 3. Corre el script que te devuelve: `python mi_script.py`
 4. Pega la salida de consola completa en la conversación. Los avisos de la librería salen por consola, y es lo que la IA necesita para corregir
 
-**Con un agente que ejecuta código** (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot), los pasos 3 y 4 los hace el agente: escribe el script, lo corre y lee la salida él mismo. En vez de subir `GEOPHIS.md`, instala una vez el skill [`skills/geophis`](https://github.com/antruc/geophis/tree/main/skills/geophis). El skill lee el `GEOPHIS.md` que viene dentro del paquete instalado, así que siempre corresponde a tu versión de geophis y no hay que actualizarlo con cada `pip install -U geophis`:
+**Con un agente que ejecuta código** (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot), los pasos 3 y 4 los hace el agente: escribe el script, lo corre y lee la salida él mismo. En vez de subir `GEOPHIS.md`, instala una vez el skill [`skills/geophis`](https://github.com/antruc/geophis/tree/main/skills/geophis). El skill lee el `GEOPHIS.md` que viene dentro del paquete instalado, así que siempre corresponde a tu versión de geophis y no hay que actualizarlo con cada `pip install -U geophis`
 
 - Con Node.js 22.20 o superior, para todos tus agentes a la vez: `npx skills add antruc/geophis -g`
 - A mano: copia la carpeta `skills/geophis` a `~/.claude/skills/` (Claude Code) o a `~/.agents/skills/` (Codex, y Cursor, Gemini CLI y Copilot a nivel de carpeta de trabajo)
@@ -89,7 +89,7 @@ En Windows, si `pip` no se reconoce, usa `py -m pip install geophis`
 3. Con un agente: guárdalo como `AGENTS.md` en la carpeta donde trabajas, junto a tu `NOMENCLATURA_SIG.md`
 4. Solo con Claude Code: en esa misma carpeta crea un `CLAUDE.md` con una sola línea, `@AGENTS.md`. Claude Code no lee `AGENTS.md` si no se lo indicas así
 
-Sin IA, el mismo [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md) sirve para escribir los scripts a mano: se salta la sección "Para la IA", se parte de la receta que se parezca a la tarea y cada función se busca por nombre en [`docs/API.md`](https://github.com/antruc/geophis/blob/main/docs/API.md)
+Sin IA, el mismo [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md) sirve para escribir los scripts a mano: se salta la sección "Para la IA", se parte de la receta que se parezca a la tarea y cada función se busca por nombre en [`docs/API.md`](https://github.com/antruc/geophis/blob/main/docs/API.md).
 
 ## Ejemplo básico
 
@@ -104,7 +104,7 @@ print(geo.superficie_total_ha(predio), "ha")
 geo.guardar(predio, "predio_utm.shp")
 ```
 
-Scripts completos en [`ejemplos/`](https://github.com/antruc/geophis/tree/main/ejemplos)
+Scripts completos en [`ejemplos/`](https://github.com/antruc/geophis/tree/main/ejemplos).
 
 ## Documentación
 
@@ -126,7 +126,7 @@ Scripts completos en [`ejemplos/`](https://github.com/antruc/geophis/tree/main/e
 - `recortar`, `intersecar`, `borrar` y `union_espacial` alinean el CRS solos, reproyectando el segundo argumento. `fusionar` no lo hace, a propósito
 - Avisos y reportes por consola con `print`; los errores en español con mensaje claro: `ValueError` para datos y argumentos (también los que nacen en pandas, shapely o pyproj, que geophis traduce), `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red
 
-El detalle de cada convención, con la medición que la justifica, está en [`docs/DECISIONES.md`](https://github.com/antruc/geophis/blob/main/docs/DECISIONES.md)
+El detalle de cada convención, con la medición que la justifica, está en [`docs/DECISIONES.md`](https://github.com/antruc/geophis/blob/main/docs/DECISIONES.md).
 
 ## Desarrollo
 
@@ -138,7 +138,7 @@ ruff check src tests   # linter
 ruff format src tests ejemplos  # formateo
 ```
 
-[`.claude/CLAUDE.md`](.claude/CLAUDE.md) son las instrucciones para desarrollar la librería con Claude Code. No son para usar geophis: para eso están el skill y [`docs/NORMAS.md`](https://github.com/antruc/geophis/blob/main/docs/NORMAS.md)
+[`.claude/CLAUDE.md`](.claude/CLAUDE.md) son las instrucciones para desarrollar la librería con Claude Code. No son para usar geophis: para eso están el skill y [`docs/NORMAS.md`](https://github.com/antruc/geophis/blob/main/docs/NORMAS.md).
 
 | Ruta | Qué hace |
 |---|---|
@@ -156,17 +156,17 @@ ruff format src tests ejemplos  # formateo
 
 ## Licencia
 
-Copyright (C) 2026 antruc
+Copyright (C) 2026 antruc.
 
 geophis es software libre: puedes redistribuirlo y modificarlo bajo los
 términos de la [Licencia Pública General de GNU](LICENSE) publicada por la
 Free Software Foundation, versión 3 o (a tu elección) cualquier posterior
-(`GPL-3.0-or-later`). Se entrega sin garantía
+(`GPL-3.0-or-later`). Se entrega sin garantía.
 
 La fuente DejaVu Sans que usa `lamina` va incluida sin cambios, con su propia
 licencia en [src/geophis/fuentes/LICENSE_DEJAVU.txt](src/geophis/fuentes/LICENSE_DEJAVU.txt).
 Las imágenes Sentinel-2 son datos Copernicus: `lamina` e `imagen_sentinel2`
-incluyen la cita obligatoria
+incluyen la cita obligatoria.
 
 ## Créditos
 
