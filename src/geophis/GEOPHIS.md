@@ -86,7 +86,7 @@ Con varias llamadas a `derivar_parametros` sobre el mismo predio (otro método, 
 
 **R3. El CRS se alinea solo en cuatro funciones, y siempre moviendo el SEGUNDO argumento.** `recortar`, `intersecar`, `borrar` y `union_espacial` reproyectan la máscara al CRS de la capa; no pongas `reproyectar` antes. `fusionar` NO alinea (falla). `quemar_cauces` recibe `transform` y no CRS: reproyecta tú los cauces. Nunca pases `capa.crs.to_epsg()` como destino (da `None` sin código EPSG): pasa `capa.crs`. Las funciones que miden en metros sin decirlo (`superficie_total_ha`, `ancho_banda`, `cercano`, `interpolar_mde`...) fallan con CRS en grados o pies.
 
-**R4. Primero la ventana, luego el recorte, al final el cálculo.** La cartografía suele ser estatal y el predio, chico. Reproyectar, disolver, hacer buffer o medir la capa entera para quedarse con un trozo tarda, agota la memoria y da cifras de la región, no del predio. Toda capa que no sea el predio se lee con `bbox=` y se recorta antes de cualquier otro paso:
+**R4. Si el resultado es de una zona más chica que la capa, primero la ventana, luego el recorte y al final el cálculo.** Es lo común: cartografía estatal y un predio. Reproyectar, disolver, hacer buffer o medir la capa entera para quedarse con un trozo tarda, agota la memoria y da cifras de la región, no del predio. Si se pide la capa entera (la hidrología de todo el municipio, con una capa municipal), se procesa entera y esta regla no aplica. Para una zona:
 
 ```python
 cauces = geo.cargar(ENTRADA_CAUCES, bbox=predio)  # lee SOLO lo que toca la ventana; no recorta

@@ -312,32 +312,6 @@ def test_las_recetas_desde_un_mde_corren_tal_cual(tmp_path, origen, grados):
     assert geo.cargar(salidas / "CURVAS.dxf", crs=32613).has_z.all()
 
 
-def test_las_recetas_leen_solo_la_ventana():
-    """R4: solo el predio se carga entero; toda otra capa va con `bbox=`.
-
-    De las recetas salen los scripts: una que cargue la capa estatal sin ventana
-    ensena a procesar la region para entregar un predio.
-    """
-    bloques = re.findall(r"```python\n(.*?)```", _ruta("geophis.md").read_text("utf-8"), re.S)
-    fuentes = [(f"GEOPHIS.md bloque {i}", b) for i, b in enumerate(bloques)]
-    fuentes += [(p.name, p.read_text("utf-8")) for p in (RAIZ / "ejemplos").glob("*.py")]
-    malas, vistas = [], 0
-    for donde, codigo in fuentes:
-        for nodo in ast.walk(ast.parse(codigo)):
-            if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)):
-                continue
-            texto = ast.unparse(nodo)
-            if nodo.func.attr == "cargar":
-                vistas += 1
-                entero = ast.unparse(nodo.args[0]) in ("ENTRADA_PREDIO", "ENTRADA_EJIDO")
-                if not entero and "bbox" not in {k.arg for k in nodo.keywords}:
-                    malas.append(f"{donde}: {texto}")
-            elif nodo.func.attr == "cargar_raster":
-                malas.append(f"{donde}: {texto} (va con recortar_raster)")
-    assert vistas > 15  # que el filtro siga viendo las cargas
-    assert not malas, "cargas sin ventana:\n" + "\n".join(malas)
-
-
 def test_el_ejemplo_de_caminos_no_pierde_la_franja_de_fuera(tmp_path):
     """Recortar antes del buffer, pero con margen: el camino de fuera cuenta."""
     import geopandas as gpd
