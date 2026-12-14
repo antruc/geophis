@@ -342,7 +342,9 @@ def _leer_xlsx(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
         ) from e
 
 
-def _ordenar(df: pd.DataFrame, por: list[str], descendente: bool, quien: str) -> pd.DataFrame:
+def _ordenar(
+    df: pd.DataFrame, por: list[str], descendente: bool, quien: str
+) -> pd.DataFrame:
     """Orden estable de `ordenar_filas` y `cargar_puntos(orden=)`.
 
     Estable: en un empate se respeta el orden de entrada, que es el de los

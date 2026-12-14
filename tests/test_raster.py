@@ -246,7 +246,9 @@ def test_xyz_que_no_va_se_explica_en_espanol(tmp_path):
 def test_mosaico_con_una_fuente_de_sur_a_norte(tmp_path):
     ruta = tmp_path / "sur.tif"
     fila = np.arange(10.0)[:, None] + 0.5
-    geo.guardar_raster(np.repeat(fila, 10, axis=1), ruta, Affine(1, 0, 5e5, 0, 1, 2e6), UTM)
+    geo.guardar_raster(
+        np.repeat(fila, 10, axis=1), ruta, Affine(1, 0, 5e5, 0, 1, 2e6), UTM
+    )
     m, tf, _, _ = geo.mosaico([ruta], _gdf_box(500_002, 2_000_002, 500_008, 2_000_008))
     assert tf.e < 0 and m[0, 0] == pytest.approx(7.5) and m[-1, 0] == pytest.approx(2.5)
 

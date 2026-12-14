@@ -253,7 +253,9 @@ def guardar_raster(
             raise ValueError(f"las bandas tienen formas distintas: {sorted(formas)}")
     arr = np.asarray(arr, dtype=float)
     if arr.size == 0:
-        raise ValueError(f"el array está vacío (forma {arr.shape}): no hay ráster que guardar")
+        raise ValueError(
+            f"el array está vacío (forma {arr.shape}): no hay ráster que guardar"
+        )
     if arr.ndim == 2:
         arr = arr[None]
     if arr.ndim != 3:
@@ -2024,7 +2026,12 @@ def extraer_valores(
     elif isinstance(puntos, (str, PathLike, pd.DataFrame)):
         raise ValueError(
             f"`puntos` debe ser una capa de puntos o un array (N, 2); llegó "
-            f"{type(puntos).__name__}" + (": ¿falta geo.cargar(...)?" if not isinstance(puntos, pd.DataFrame) else "")
+            f"{type(puntos).__name__}"
+            + (
+                ": ¿falta geo.cargar(...)?"
+                if not isinstance(puntos, pd.DataFrame)
+                else ""
+            )
         )
     else:
         xy = np.asarray(puntos, dtype=float)

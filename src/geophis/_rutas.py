@@ -276,7 +276,9 @@ def _escribir_aparte(ruta: Any) -> Iterator[str]:
             # un archivo que otro programa (Defender, OneDrive) tenía abierto:
             # dentro puede ir el anterior, así que se dice y no se deja oculto
             if os.path.exists(temporal.name):
-                print(f"Aviso: no se pudo borrar la carpeta temporal '{temporal.name}': bórrala")
+                print(
+                    f"Aviso: no se pudo borrar la carpeta temporal '{temporal.name}': bórrala"
+                )
 
 
 def _exigir_cerrado(ruta: Any) -> None:
@@ -394,8 +396,10 @@ def _exigir_carpeta_con_capas(ruta: Any) -> None:
         return
     try:
         sanas = [
-            n for n in os.listdir(ruta)
-            if n.lower().endswith(".shp") and os.path.getsize(os.path.join(ruta, n)) >= 100
+            n
+            for n in os.listdir(ruta)
+            if n.lower().endswith(".shp")
+            and os.path.getsize(os.path.join(ruta, n)) >= 100
         ]
     except OSError:
         sanas = []

@@ -65,7 +65,11 @@ def _es_propia(e: BaseException) -> bool:
 
 def _clases(anotacion: Any) -> list[Any] | None:
     """Las clases que admite una anotación, o None si no se puede revisar."""
-    if anotacion is inspect.Parameter.empty or anotacion is Any or isinstance(anotacion, str):
+    if (
+        anotacion is inspect.Parameter.empty
+        or anotacion is Any
+        or isinstance(anotacion, str)
+    ):
         return None
     origen = typing.get_origin(anotacion)
     if origen in (typing.Union, types.UnionType):
@@ -116,10 +120,15 @@ def _describir(clase: Any) -> str:
     }
     if origen in (int, float):
         return "un número"
-    if origen is list and typing.get_origin((typing.get_args(clase) or (None,))[0]) is tuple:
+    if (
+        origen is list
+        and typing.get_origin((typing.get_args(clase) or (None,))[0]) is tuple
+    ):
         n = len(typing.get_args(typing.get_args(clase)[0]))
         return f"una lista de tuplas de {n} valores"
-    return nombres.get(getattr(origen, "__name__", ""), getattr(origen, "__name__", str(origen)))
+    return nombres.get(
+        getattr(origen, "__name__", ""), getattr(origen, "__name__", str(origen))
+    )
 
 
 def _cumple(valor: Any, clase: Any) -> bool | None:
@@ -182,13 +191,17 @@ def _pista(valor: Any, clases: list[Any]) -> str:
     return ""
 
 
-def _argumento_malo(nombre_fn: str, firma: inspect.Signature, args: tuple, kw: dict) -> str | None:
+def _argumento_malo(
+    nombre_fn: str, firma: inspect.Signature, args: tuple, kw: dict
+) -> str | None:
     """Qué argumento no cumple la firma, en español; None si todos cumplen."""
     try:
         ligados = firma.bind(*args, **kw)
     except TypeError as e:
         texto = str(e)
-        falta = re.search(r"missing a required (?:keyword-only )?argument: '(\w+)'", texto)
+        falta = re.search(
+            r"missing a required (?:keyword-only )?argument: '(\w+)'", texto
+        )
         sobra = re.search(r"unexpected keyword argument '(\w+)'", texto)
         doble = re.search(r"multiple values for argument '(\w+)'", texto)
         if falta:
@@ -214,7 +227,9 @@ def _argumento_malo(nombre_fn: str, firma: inspect.Signature, args: tuple, kw: d
         if None in resultados:
             continue
         if not any(resultados):
-            esperado = " o ".join(dict.fromkeys(_describir(c) for c in clases if c is not type(None)))
+            esperado = " o ".join(
+                dict.fromkeys(_describir(c) for c in clases if c is not type(None))
+            )
             return (
                 f"`{nombre}` debe ser {esperado}; llegó {type(valor).__name__}"
                 f"{_corto(valor)}{_pista(valor, clases)}"
@@ -222,9 +237,7 @@ def _argumento_malo(nombre_fn: str, firma: inspect.Signature, args: tuple, kw: d
         if isinstance(valor, float) and math.isnan(valor) and nombre not in _NAN_VALE:
             if not (isinstance(p.default, float) and math.isnan(p.default)):
                 return f"`{nombre}` es NaN (no es un número); suele venir de una celda vacía o de dividir entre 0"
-        if isinstance(valor, np.ndarray) and any(
-            _base(c) is np.ndarray for c in clases
-        ):
+        if isinstance(valor, np.ndarray) and any(_base(c) is np.ndarray for c in clases):
             if valor.size == 0:
                 return f"`{nombre}` es un arreglo vacío (forma {valor.shape})"
             if valor.ndim != 2 and nombre_fn not in _CUALQUIER_DIMENSION:
@@ -247,7 +260,9 @@ def _por_clase(e: BaseException, args: tuple, kw: dict) -> str | None:
     clase = type(e).__name__
     if clase == "GEOSException":
         donde = re.search(r" at (-?[\d.e+-]+) (-?[\d.e+-]+)", str(e))
-        cerca = f" cerca de ({donde.group(1)}, {donde.group(2).rstrip('.')})" if donde else ""
+        cerca = (
+            f" cerca de ({donde.group(1)}, {donde.group(2).rstrip('.')})" if donde else ""
+        )
         return (
             f"una geometría no es válida{cerca}: se cruza a sí misma o tiene un "
             "hueco fuera del contorno, y la operación no puede con ella.\n"
@@ -263,7 +278,9 @@ def _por_clase(e: BaseException, args: tuple, kw: dict) -> str | None:
         campo = e.args[0]
         for v in (*args, *kw.values()):
             if isinstance(v, pd.DataFrame) and campo not in v.columns:
-                columnas = [c for c in v.columns if c != getattr(v, "_geometry_column_name", None)]
+                columnas = [
+                    c for c in v.columns if c != getattr(v, "_geometry_column_name", None)
+                ]
                 return f"la capa no tiene el campo '{campo}'; campos: {columnas}"
     return None
 
@@ -289,7 +306,9 @@ def _publica(fn: Callable[..., Any]) -> Callable[..., Any]:
                 _guardar_original(e)
                 _prefijar(e, fn.__name__)
                 raise
-            motivo = _argumento_malo(fn.__name__, firma, args, kw) or _por_clase(e, args, kw)
+            motivo = _argumento_malo(fn.__name__, firma, args, kw) or _por_clase(
+                e, args, kw
+            )
             if motivo is None:
                 raise
             traducido = ValueError(f"{fn.__name__}: {motivo}")

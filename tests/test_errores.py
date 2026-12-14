@@ -173,29 +173,47 @@ def test_linea_a_poligono_con_puntos():
         # fila sin coordenada de un CSV (cargar_puntos la deja nula)
         (lambda p, n: geo.puntos_a_linea(n), r"(?s)sin geometría.*Haz: limpiar_vacias"),
         # polígono en moño: GEOSException
-        (lambda p, n: geo.recortar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), p),
-         r"(?s)recortar: una geometría no es válida cerca de.*Haz: reparar_geometrias"),
+        (
+            lambda p, n: geo.recortar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), p),
+            r"(?s)recortar: una geometría no es válida cerca de.*Haz: reparar_geometrias",
+        ),
         # CRS que no existe en una función ráster: CRSError
-        (lambda p, n: geo.poligonizar(np.ones((3, 3), "int32"), TF, 999999),
-         r"poligonizar: el sistema de coordenadas"),
+        (
+            lambda p, n: geo.poligonizar(np.ones((3, 3), "int32"), TF, 999999),
+            r"poligonizar: el sistema de coordenadas",
+        ),
         # tipo equivocado, ya no AttributeError
-        (lambda p, n: geo.ordenar_filas(p.drop(columns="geometry"), "id"),
-         r"ordenar_filas: `gdf` debe ser una capa .*cargar_puntos"),
+        (
+            lambda p, n: geo.ordenar_filas(p.drop(columns="geometry"), "id"),
+            r"ordenar_filas: `gdf` debe ser una capa .*cargar_puntos",
+        ),
         (lambda p, n: geo.zona_de_influencia(p, float("nan")), r"`distancia` es NaN"),
         (lambda p, n: geo.cargar_puntos(), r"falta el argumento `ruta`"),
         (lambda p, n: geo.recortar(p, p, zz=1), r"no tiene el argumento `zz`"),
         # campo que no existe, ya no KeyError
-        (lambda p, n: geo.sostenimiento_por_clase(p, p, "NOEXISTE", [("A", 0, 10), ("B", 10, 100)], 1),
-         r"no tiene el campo 'NOEXISTE'"),
+        (
+            lambda p, n: geo.sostenimiento_por_clase(
+                p, p, "NOEXISTE", [("A", 0, 10), ("B", 10, 100)], 1
+            ),
+            r"no tiene el campo 'NOEXISTE'",
+        ),
         # capa vacía: su caja es NaN
-        (lambda p, n: geo.crear_cuadro(p.iloc[0:0]), r"(?s)crear_cuadro: la capa no tiene ninguna entidad.*Haz:"),
+        (
+            lambda p, n: geo.crear_cuadro(p.iloc[0:0]),
+            r"(?s)crear_cuadro: la capa no tiene ninguna entidad.*Haz:",
+        ),
         # rangos mal formados o vacíos
-        (lambda p, n: geo.reclasificar_rangos(np.ones((3, 3)), [(0, 10)]),
-         r"`rangos` debe ser una lista de tuplas de 3 valores"),
+        (
+            lambda p, n: geo.reclasificar_rangos(np.ones((3, 3)), [(0, 10)]),
+            r"`rangos` debe ser una lista de tuplas de 3 valores",
+        ),
         (lambda p, n: geo.resolucion_regla(5, 2500, []), r"rangos sin límites"),
         # ráster que no es 2D
         (lambda p, n: geo.poligonizar(np.ones(3, "int32"), TF, UTM), r"ráster 2D"),
-        (lambda p, n: geo.limpiar_moteado(np.ones((3, 3)), 2), r"(?s)CLASES enteras.*Haz: reclasificar"),
+        (
+            lambda p, n: geo.limpiar_moteado(np.ones((3, 3)), 2),
+            r"(?s)CLASES enteras.*Haz: reclasificar",
+        ),
     ],
 )
 def test_errores_de_dependencias_salen_en_espanol(pol, llamada, mensaje):
@@ -208,7 +226,9 @@ def test_un_error_que_no_es_del_usuario_sale_tal_cual(monkeypatch):
     # un defecto de geophis no se disfraza de error del usuario
     monkeypatch.setattr("geophis.geometria.gpd.clip", lambda *a, **k: 1 / 0)
     with pytest.raises(ZeroDivisionError):
-        geo.recortar(gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs=UTM), box(0, 0, 1, 1))
+        geo.recortar(
+            gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs=UTM), box(0, 0, 1, 1)
+        )
 
 
 def test_carpeta_sin_capas_y_nombre_mal_escrito(tmp_path):
@@ -223,10 +243,17 @@ def test_carpeta_sin_capas_y_nombre_mal_escrito(tmp_path):
     "llamada, original",
     [
         # traducido por la envoltura (shapely)
-        (lambda: geo.recortar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), box(0, 0, 5, 5)),
-         "GEOSException"),
+        (
+            lambda: geo.recortar(
+                gpd.GeoDataFrame(geometry=[MONO], crs=UTM), box(0, 0, 5, 5)
+            ),
+            "GEOSException",
+        ),
         # traducido dentro de la función con `raise ... from e` (pyproj)
-        (lambda: geo.reproyectar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), 999999), "CRSError"),
+        (
+            lambda: geo.reproyectar(gpd.GeoDataFrame(geometry=[MONO], crs=UTM), 999999),
+            "CRSError",
+        ),
     ],
 )
 def test_la_consola_no_muestra_el_error_en_ingles(llamada, original):
@@ -263,7 +290,9 @@ def test_error_de_datos_se_entiende_sin_programar(tmp_path, funcion, llamada):
     d = {
         "pol": pol,
         "nula": gpd.GeoDataFrame(geometry=[Point(0, 0), None, Point(2, 0)], crs=UTM),
-        "en_linea": gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 0), Point(2, 0)], crs=UTM),
+        "en_linea": gpd.GeoDataFrame(
+            geometry=[Point(0, 0), Point(1, 0), Point(2, 0)], crs=UTM
+        ),
         "sin_crs": pol.set_crs(None, allow_override=True),
         "mezcla": gpd.GeoDataFrame({"k": [1, "b"]}, geometry=[Point(0, 0)] * 2, crs=UTM),
         "no_existe": tmp_path / "no.shp",
@@ -279,26 +308,41 @@ def test_error_de_datos_se_entiende_sin_programar(tmp_path, funcion, llamada):
 def test_dos_capas_dicen_cual_fallo_sin_el_haz():
     # Nahual quita la línea `Haz:`; la primera tiene que decir cuál de las dos
     curvas = gpd.GeoDataFrame(
-        {"cota": [0, 10]}, geometry=[LineString([(0, 0), (9, 0)]), LineString([(0, 9), (9, 9)])], crs=UTM
+        {"cota": [0, 10]},
+        geometry=[LineString([(0, 0), (9, 0)]), LineString([(0, 9), (9, 9)])],
+        crs=UTM,
     )
     zona = gpd.GeoDataFrame(geometry=[box(0, 0, 10, 10)], crs=UTM)
-    with pytest.raises(ValueError, match=r"^raster_distancia: la zona no tiene ninguna entidad"):
+    with pytest.raises(
+        ValueError, match=r"^raster_distancia: la zona no tiene ninguna entidad"
+    ):
         geo.raster_distancia(curvas, zona.iloc[0:0], 1)
 
 
 @pytest.mark.parametrize(
     "error, mensaje",
     [
-        (OSError(28, "No space left on device"), r"^no queda espacio en el disco para escribir 'x\.gpkg'"),
-        (OSError(30, "Read-only file system"), r"^'x\.gpkg' está en una unidad de solo lectura"),
+        (
+            OSError(28, "No space left on device"),
+            r"^no queda espacio en el disco para escribir 'x\.gpkg'",
+        ),
+        (
+            OSError(30, "Read-only file system"),
+            r"^'x\.gpkg' está en una unidad de solo lectura",
+        ),
         # [WinError 112] llega en el idioma de Windows: se reconoce por el errno.
         # Solo en Windows Python pasa el winerror 112 a errno ENOSPC
         pytest.param(
             OSError(None, "Hay espacio insuficiente en el disco", None, 112),
             "no queda espacio",
-            marks=pytest.mark.skipif(os.name != "nt", reason="winerror solo existe en Windows"),
+            marks=pytest.mark.skipif(
+                os.name != "nt", reason="winerror solo existe en Windows"
+            ),
         ),
-        (RuntimeError("sqlite3_step() failed: database or disk is full (13)"), "no queda espacio"),
+        (
+            RuntimeError("sqlite3_step() failed: database or disk is full (13)"),
+            "no queda espacio",
+        ),
     ],
 )
 def test_errores_del_sistema_salen_en_espanol(error, mensaje):
@@ -453,7 +497,9 @@ def test_gpkg_con_wal_al_lado_no_se_toca(tmp_path):
 def test_temporal_que_no_se_borra_avisa(monkeypatch, tmp_path, capsys):
     # Defender lo tiene abierto. Se parcha el borrado de TemporaryDirectory y no
     # shutil.rmtree: según la versión de Python no pasa por shutil.rmtree
-    monkeypatch.setattr("tempfile.TemporaryDirectory._rmtree", classmethod(lambda *a, **k: None))
+    monkeypatch.setattr(
+        "tempfile.TemporaryDirectory._rmtree", classmethod(lambda *a, **k: None)
+    )
     _guardar(1, tmp_path / "x.shp")
     monkeypatch.undo()
     (sobra,) = [p for p in tmp_path.iterdir() if p.is_dir()]
@@ -476,7 +522,9 @@ def test_ruta_larga_en_windows_no_dice_que_no_existe(monkeypatch, tmp_path):
         with _rutas._traducir_errores(al_limite, aparte=True):
             raise FileNotFoundError(2, "No such file or directory")
     with pytest.raises(FileNotFoundError, match="^No such file"):
-        with _rutas._traducir_errores(al_limite.replace("aaaa.shp", ".shp"), aparte=False):
+        with _rutas._traducir_errores(
+            al_limite.replace("aaaa.shp", ".shp"), aparte=False
+        ):
             raise FileNotFoundError("No such file")
     with pytest.raises(FileNotFoundError, match="demasiado larga para Windows"):
         geo.cargar(larga)

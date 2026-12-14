@@ -555,7 +555,9 @@ def puntos_a_poligono(
     def _poligono(sub: gpd.GeoDataFrame, que: str) -> BaseGeometry:
         pts = list(sub.geometry)
         if len(pts) < 3:
-            raise ValueError(f"en {que} hay {len(pts)} punto(s) y un polígono necesita al menos 3")
+            raise ValueError(
+                f"en {que} hay {len(pts)} punto(s) y un polígono necesita al menos 3"
+            )
         # La envolvente no depende del orden: mide si los puntos encierran algo.
         # Una tira de 1.3 km y 7 cm de ancho es válida, pero al redondear a 6
         # decimales al guardar se cruza sola y el KML la rechaza.
@@ -1846,7 +1848,9 @@ def puntos_sobre_linea(
     _nulas(gdf, "gdf")
     tipos = set(_tipos(lineas)) - {"LineString"}
     if tipos:
-        raise ValueError(f"puntos_sobre_linea espera líneas; la capa trae {sorted(tipos)}")
+        raise ValueError(
+            f"puntos_sobre_linea espera líneas; la capa trae {sorted(tipos)}"
+        )
     c_cad, c_id = nombre_campo_libre(gdf, "CADENA_M"), nombre_campo_libre(gdf, "ID_LINEA")
     filas: list[int] = []
     cadenas: list[float] = []

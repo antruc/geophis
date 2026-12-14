@@ -132,7 +132,9 @@ def _p_max(rangos: list[tuple[Any, float, float]]) -> float:
     """
     finitos = [v for _, mn, mx in rangos for v in (mn, mx) if math.isfinite(v)]
     if not finitos:
-        raise ValueError(f"rangos sin límites numéricos: {rangos}; van (etiqueta, desde, hasta)")
+        raise ValueError(
+            f"rangos sin límites numéricos: {rangos}; van (etiqueta, desde, hasta)"
+        )
     p = max(finitos) / 100
     if p <= 0:
         raise ValueError(f"rangos sin límite de pendiente positivo: {rangos}")

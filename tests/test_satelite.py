@@ -123,7 +123,9 @@ def test_pedir_sin_certificados_no_reintenta_y_dice_que_hacer(monkeypatch):
 
     def urlopen(req, timeout=None):
         llamadas.append(1)
-        raise urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer"))
+        raise urllib.error.URLError(
+            ssl.SSLCertVerificationError("unable to get local issuer")
+        )
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
     monkeypatch.setattr(satelite.time, "sleep", lambda s: None)

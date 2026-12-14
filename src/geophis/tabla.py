@@ -103,7 +103,11 @@ def seleccionar_por_ubicacion(
     elif isinstance(otro, BaseGeometry):
         otro_g = gpd.GeoDataFrame(geometry=[otro], crs=gdf.crs)
     else:
-        pista = f": ¿falta geo.cargar({str(otro)!r})?" if isinstance(otro, (str, PathLike)) else ""
+        pista = (
+            f": ¿falta geo.cargar({str(otro)!r})?"
+            if isinstance(otro, (str, PathLike))
+            else ""
+        )
         raise ValueError(
             f"`otro` debe ser una capa o una geometría de shapely; llegó "
             f"{type(otro).__name__}{pista}"
