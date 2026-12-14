@@ -141,7 +141,7 @@ import geophis as geo
 | [`sombreado`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Hillshade (fórmula de Burrough) sobre la derivada de Horn, uint8 0-255 |
 | [`estadisticas_zonales`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Estadística zonal en tabla: una fila por polígono, con `n_celdas` y `n_nan` |
 | [`alinear_rasters`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Lleva rasters a la malla de uno de referencia; después `a - b` ya es álgebra de mapas |
-| [`curvas_de_nivel`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | MDE → curvas LineString con `campo` de cota |
+| [`curvas_de_nivel`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | MDE → curvas de nivel (LineString) con `campo` de cota; receta M1 |
 | [`vista_previa`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | PNG en grises para mirar un array, una capa o la capa encima del array; no es un mapa |
 | [`calcular_orientacion`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | *Orientación* (aspect): Horn 3x3 igual que `calcular_pendiente`, misma regla de NoData 7 de 8 (centro sin dato o <7 vecinos válidos → sin orientación). El 0 junta NoData y plano exacto (gradiente < 1e-9, cero numérico, no umbral) |
 | [`calcular_pendiente`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Pendiente por píxel, algoritmo planar de Horn, ventana 3x3 |

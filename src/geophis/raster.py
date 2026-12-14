@@ -2885,10 +2885,13 @@ def curvas_de_nivel(
 ) -> gpd.GeoDataFrame:
     """Curvas de nivel desde un MDE, con `contourpy`.
 
-    El camino de vuelta de `interpolar_mde`, y el mejor QA que hay: redibujar
-    las curvas del MDE y compararlas con las de partida
-    (`concordancia_lineas`, una cota a la vez). Devuelve un GeoDataFrame de
-    LineString con la columna `campo`; una curva cerrada sale como anillo.
+    Devuelve un GeoDataFrame de LineString con la columna `campo`; una curva
+    cerrada sale como anillo. No suaviza: un MDE fino y ruidoso da curvas rotas
+    y anillos de pocos metros, y se engrosa antes con `remuestrear`.
+
+    Con un MDE de `interpolar_mde` es además el mejor QA que hay: redibujar las
+    curvas y compararlas con las de partida (`concordancia_lineas`, una cota a
+    la vez).
 
     TRAMPAS:
 

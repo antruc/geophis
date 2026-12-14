@@ -250,6 +250,68 @@ def test_la_cadena_de_pendientes_documentada_corre_entera():
     geo.auditar_rangos(entregable, curvas, "PENDIENTES", RANGOS, e, d2, m2, h)
 
 
+def _receta(titulo: str) -> str:
+    """El primer bloque ```python de la sección `titulo` de GEOPHIS.md."""
+    texto = _ruta("geophis.md").read_text(encoding="utf-8")
+    return texto.split(f"### {titulo}", 1)[1].split("```python\n", 1)[1].split("```")[0]
+
+
+@pytest.mark.parametrize("origen", ["M1.", "M2.", "curvas.py"])
+@pytest.mark.parametrize("grados", [False, True])
+def test_las_recetas_desde_un_mde_corren_tal_cual(tmp_path, origen, grados):
+    """M1, M2 y `ejemplos/curvas.py` se ejecutan como están escritos.
+
+    Solo cambian las rutas. El MDE es una rampa al este del 20 %: las curvas
+    cada 5 m caen cada 25 m y toda la pendiente es de la clase 15-45. En grados
+    comprueba que el MDE llega a UTM sin pasos aparte.
+    """
+    import geopandas as gpd
+    import numpy as np
+    from rasterio import Affine
+    from shapely.geometry import box
+
+    codigo = (
+        (RAIZ / "ejemplos" / origen).read_text(encoding="utf-8")
+        if origen.endswith(".py")
+        else _receta(origen)
+    )
+    datos, salidas = tmp_path / "datos", tmp_path / "salidas"
+    datos.mkdir()
+    n, h, x0, y0 = 300, 2.0, 500_000.0, 2_500_000.0
+    mde = np.tile(1000 + 0.2 * h * (np.arange(n) + 0.5), (n, 1))
+    tf, crs = Affine(h, 0, x0, 0, -h, y0), 32613
+    if grados:
+        mde, tf = geo.reproyectar_raster(mde, tf, crs, 4326)
+        crs = 4326
+    geo.guardar_raster(mde, datos / "mde.tif", tf, crs)
+    predio = gpd.GeoDataFrame(
+        {"ID": [1]}, geometry=[box(x0 + 100, y0 - 500, x0 + 500, y0 - 100)], crs=32613
+    )
+    geo.guardar(predio, datos / "predio.shp")
+
+    codigo = codigo.replace("C:\\SIG\\proyecto\\datos\\", f"{datos.as_posix()}/")
+    codigo = codigo.replace("C:\\SIG\\proyecto\\salidas\\", f"{salidas.as_posix()}/")
+    codigo = codigo.replace("C:\\SIG\\proyecto\\salidas", salidas.as_posix())
+    assert "C:\\SIG" not in codigo
+    espacio = {}
+    exec(compile(codigo, origen, "exec"), espacio)
+
+    if origen == "M2.":
+        clases = geo.cargar(salidas / "PENDIENTES.shp")
+        assert list(clases["PENDIENTES"]) == ["15-45"]
+        assert geo.superficie_total_ha(clases) == pytest.approx(16, abs=0.01)
+        return
+    curvas = geo.cargar(salidas / "CURVAS.shp")
+    # la rampa sube 80 m en el predio, de 1020 a 1100
+    assert {1025, 1060, 1095} <= set(curvas["cota"])
+    for cota, geom in zip(curvas["cota"], curvas.geometry):
+        assert geom.centroid.x == pytest.approx(x0 + (cota - 1000) / 0.2, abs=0.5)
+    # de lindero a lindero: sin el margen del MDE se quedarian cortas
+    assert curvas[curvas["cota"] == 1060].length.sum() == pytest.approx(400, abs=0.5)
+    assert espacio.get("sin_dato", espacio.get("sin_dato_ha")) == 0
+    assert geo.cargar(salidas / "CURVAS.dxf", crs=32613).has_z.all()
+
+
 @pytest.mark.parametrize("doc", list(DOCS))
 def test_documenta_toda_la_api(doc):
     """Ninguna función de __all__ se queda sin documentar."""

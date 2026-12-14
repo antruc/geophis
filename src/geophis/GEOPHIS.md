@@ -6,7 +6,7 @@ Wrapper en español sobre geopandas/shapely (vector), rasterio (raster) y pyproj
 
 Este archivo basta para escribir un script correcto sin leer el código fuente: reglas, recetas y la API con la trampa de cada función. **Las mediciones que justifican cada regla y las alternativas descartadas están en `DECISIONES.md`.**
 
-Las reglas se citan como **R1** a **R9**, las recetas de pendiente como **P1** a **P3** y los puntos de cómo responder de la IA como **IA1** a **IA5**.
+Las reglas se citan como **R1** a **R9**, las recetas que parten de un MDE como **M1** y **M2**, las de pendiente desde curvas como **P1** a **P3** y los puntos de cómo responder de la IA como **IA1** a **IA5**.
 
 ## Para la IA: cómo responder
 
@@ -47,7 +47,7 @@ Los símbolos que usan las reglas, las recetas y la consola. La columna de la de
 | terraceo, mesetas falsas | escalones planos a la cota de cada curva (spline con pocos `vecinos`, triángulos del TIN) | `histograma_fase`, `planos_de_curva` |
 | `vecinos`, rodilla | puntos que usa el spline por celda; la rodilla es el `n` desde el cual la clase alta deja de moverse | `barrer_vecinos` |
 | `s_sostenida`, `piso_local` | separación entre curvas que la carta sostiene dentro de una clase, y su mitad; un corte se entrega si `piso_local <= h <= s_sostenida` | `sostenimiento_por_clase` |
-| TIN, spline, malla | los tres métodos de `interpolar_mde`; qué da cada uno está en "Pendiente: elegir la receta" | `metodo=` |
+| TIN, spline, malla | los tres métodos de `interpolar_mde`; qué da cada uno está en "Si solo tienes curvas" | `metodo=` |
 | quiebres | líneas sin cota (cauces) que el TIN o la malla respetan como arista | `interpolar_mde(quiebres=)` |
 | procedencia | la fuente de cada número: `declarado`, `medido`, `derivado`, `convencion` o `default` (R1) | `derivar_parametros` (la imprime al terminar) |
 
@@ -65,7 +65,7 @@ La excepción es cuando `sin_medir` decide en vez de detener (el spline candidat
 |---|---|---|
 | `declarado` | **Sí**, con su razón al lado: lo decide el ingeniero | escala, `RANGOS`, `CLASE_ALTA`, que esa clase va exenta del sieve, `TOL` |
 | `medido` | **No.** Se mide o se recibe medido | `w`, λ, zigzag, `s_vacio`, `vecinos`, `A` |
-| `derivado` | **Nunca.** Es aritmética de la librería | UMM, `min_pixeles`, `margen_borde_celdas`, intervalos, `h` |
+| `derivado` | **Nunca.** Es aritmética de la librería | UMM, `min_pixeles`, `margen_borde_celdas`, intervalos, `h` (con un MDE ya hecho, M1 y M2, no hay carta de la que derivarla: es `declarado`) |
 | `convencion` | No hace falta: constante de oficio | `LADO_MM`=2, `N_MIN`=4, `N_CRUCE`=3, `CUANTIL_VACIO`=90 |
 | `default` | **Nunca a sabiendas.** Nadie lo eligió y sale en `sin_medir` | `vecinos`=48 |
 
@@ -94,7 +94,7 @@ Con varias llamadas a `derivar_parametros` sobre el mismo predio (otro método, 
 
 **R7. Un script no importa `math` ni `numpy`.** Si lo necesita, falta una función en la librería (`min_pixeles_umm`, `margen_borde_celdas`, `umbral_celdas`, `tolerancia_rasterizacion_ha`, `calcular_pendiente(invalidar=)`). Excepción: medir algo que la librería no mide todavía.
 
-**R8. El sin dato no se tapa.** `interpolar_mde` no extrapola: fuera de las curvas devuelve NaN y avisa con las ha. Para pendiente no lo rellenes (`calcular_pendiente` recibe el NaN); la respuesta es dar más curvas. `zonificar` lo entrega como clase `SIN DATO`. Una máscara que luego se recorta en vector va con `rasterizar(..., todo_tocado=True)`.
+**R8. El sin dato no se tapa.** Un MDE ya hecho también trae huecos: se cuentan dentro del predio (M1). `interpolar_mde` no extrapola: fuera de las curvas devuelve NaN y avisa con las ha. Para pendiente no lo rellenes (`calcular_pendiente` recibe el NaN); la respuesta es dar más curvas. `zonificar` lo entrega como clase `SIN DATO`. Una máscara que luego se recorta en vector va con `rasterizar(..., todo_tocado=True)`.
 
 **R9. Las guardas miran la SALIDA y dicen la cifra.** `comprobar_particion([capa], predio, tolerancia_ha=TOL)` al final de toda capa que deba partir el predio. `TOL` no tiene default ni se hereda de otro predio: es `declarado` con su razón, o se deriva con `tolerancia_rasterizacion_ha` si la capa salió de un ráster.
 
@@ -180,9 +180,107 @@ print(geo.estadisticas_de_resumen(rodales, por=CAMPO_RESUMEN, campos={"SUP": "su
 
 Si la capa no parte el predio (puntos, líneas, polígonos sueltos), `comprobar_particion` no aplica: la guarda es el conteo de filas antes y después de `unir_campo`.
 
-## Pendiente: elegir la receta
+## Partir de un MDE
 
-**Lee esto primero.** La cadena ingenua (MDE → pendiente → reclasificar) corre, no avisa de nada, y da una clase alta que puede estar tres veces abajo de la buena (medido: 14.86 ha con el método completo, 4.35 ha sin él). Qué receta usar depende de qué se cita:
+**Es el camino normal.** Si hay un MDE medido (LiDAR, vuelo de dron, uno oficial), se parte de él. Interpolar uno desde curvas es para cuando la carta es la única fuente de altura.
+
+| Lo que tienes | Lo que se entrega | Receta |
+|---|---|---|
+| Un MDE | Curvas de nivel | **M1** |
+| Un MDE | Rangos de pendiente | **M2** |
+| Un MDE | Cauces y cuencas | M2 hasta el paso 2 y después **MDE e hidrología** |
+| Solo curvas | Pendiente, o el propio MDE | **P1** a **P3** |
+
+Antes de empezar:
+
+- **De terreno, no de superficie.** Un modelo de superficie trae copas y techos: curvas y pendiente salen de la vegetación, sin aviso. Se pregunta (IA2) si no consta.
+- **De dónde salió.** Un MDE oficial puede estar interpolado de curvas. Hereda sus defectos (mesetas, llanos sin detalle) y sus curvas no añaden nada a la carta.
+- **`RESOLUCION` es declarada**, porque no hay carta de la que derivarla. Nunca más fina que el píxel del MDE: remuestrear a menos no da detalle.
+
+### M1. Curvas de nivel desde un MDE
+
+```python
+"""Curvas de nivel del predio desde un MDE (GEOPHIS.md, M1)."""
+from pathlib import Path
+
+import geophis as geo
+
+# ── CONFIG ─────────────────────────────────────────────────────────────
+ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
+ENTRADA_MDE = Path(r"C:\SIG\proyecto\datos\mde.tif")
+SALIDAS = Path(r"C:\SIG\proyecto\salidas")
+EQUIDISTANCIA = 5  # SUPUESTO, unidades de z: al menos 3.3 x el RMSE vertical del MDE
+RESOLUCION = 5  # SUPUESTO, m: nunca mas fina que el pixel del MDE
+
+# ── 1. CARGAR: EL MDE CON MARGEN, O LAS CURVAS NO LLEGAN AL LINDERO ────
+predio = geo.cargar(ENTRADA_PREDIO)
+EPSG_UTM = geo.detectar_utm(predio)
+predio = geo.reproyectar(predio, EPSG_UTM, "predio")
+mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, geo.crear_cuadro(predio, margen=4 * RESOLUCION))
+
+# ── 2. A UTM Y A LA RESOLUCION DE TRABAJO: AL ENGROSAR, QUITA RUIDO ────
+mde, tf = geo.reproyectar_raster(mde, tf, crs, EPSG_UTM, res_destino=RESOLUCION)
+
+# ── 3. TRAZAR Y RECORTAR ───────────────────────────────────────────────
+curvas = geo.curvas_de_nivel(mde, tf, EPSG_UTM, EQUIDISTANCIA)
+curvas = geo.separar_multipartes(geo.recortar(curvas, predio))
+
+# ── 4. COBERTURA (R8) Y GUARDAR ────────────────────────────────────────
+zona = geo.agregar_campo(geo.disolver(predio), "ZONA", 1)
+sin_dato = geo.estadisticas_zonales(mde, tf, zona, "ZONA")["n_nan"].sum() * RESOLUCION**2 / 10_000
+print(f"{len(curvas)} curvas | predio sin dato: {sin_dato:.2f} ha")  # ahi no hay curvas
+geo.guardar(curvas, SALIDAS / "CURVAS.shp")
+geo.guardar(curvas, SALIDAS / "CURVAS.dxf", z="cota")  # CAD: la cota en Z y una capa por cota
+```
+
+- **Muchas curvas rotas o anillos de pocos metros** son ruido del MDE: sube `RESOLUCION`. En una prueba sintética (píxel de 1 m, ruido de 0.14 m, curvas cada 5 m), 172 de 247 medían menos de 20 m; remuestreado a 5 m, 3 de 73.
+- **La equidistancia no inventa detalle.** 3.3 veces el RMSE vertical es la exactitud clásica de una carta (90 % de los puntos dentro de media equidistancia).
+- **`simplificar` trata cada curva por su cuenta** y puede cruzar dos cotas. En esa prueba, con curvas cada 1 m: ningún cruce con tolerancia de 1 y 2 m, 129 con 5 m. Para aligerar, sube antes `RESOLUCION`.
+
+### M2. Rangos de pendiente desde un MDE
+
+```python
+"""Clases de pendiente del predio desde un MDE (GEOPHIS.md, M2)."""
+from pathlib import Path
+
+import geophis as geo
+
+# ── CONFIG ─────────────────────────────────────────────────────────────
+ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
+ENTRADA_MDE = Path(r"C:\SIG\proyecto\datos\mde.tif")
+SALIDAS = Path(r"C:\SIG\proyecto\salidas")
+ESCALA = 25_000  # compromiso de entrega; la UMM es consecuencia
+RESOLUCION = 10  # SUPUESTO, m: no mas fina que el pixel del MDE ni mas gruesa que ESCALA/1000 (4 celdas por UMM)
+RANGOS = [("0-15", 0, 15), ("15-45", 15, 45), ("45-100", 45, 100), (">100", 100, float("inf"))]
+CLASE_ALTA = ">100"  # cinta de escarpe: exenta del sieve, la UMM va como ancho
+TOL = 0.01  # el borde es el del predio: el residuo legitimo es reparacion de geometria
+
+# ── 1. CARGAR: EL MDE CON MARGEN, HORN DEJA NaN EL BORDE ───────────────
+predio = geo.cargar(ENTRADA_PREDIO)
+EPSG_UTM = geo.detectar_utm(predio)
+predio = geo.reproyectar(predio, EPSG_UTM, "predio")
+mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, geo.crear_cuadro(predio, margen=4 * RESOLUCION))
+
+# ── 2. A UTM Y A LA RESOLUCION DE TRABAJO ──────────────────────────────
+mde, tf = geo.reproyectar_raster(mde, tf, crs, EPSG_UTM, res_destino=RESOLUCION)
+geo.guardar_raster(mde, SALIDAS / "MDE_BASE.tif", tf, EPSG_UTM)
+
+# ── 3. CLASES: UNA PASADA DE SIEVE, LA CLASE ALTA EXENTA ───────────────
+umm_m2 = (0.002 * ESCALA) ** 2  # 2 mm en la carta
+clases = geo.zonificar(
+    geo.calcular_pendiente(mde, tf), tf, predio.crs, RANGOS, geo.min_pixeles_umm(umm_m2, RESOLUCION),
+    recorte=predio, exentos=[CLASE_ALTA], campo="PENDIENTES", por_clase=True,
+)
+geo.comprobar_particion([clases], predio, tolerancia_ha=TOL)
+geo.guardar(clases, SALIDAS / "PENDIENTES.shp")
+print(geo.estadisticas_de_resumen(clases, por="PENDIENTES", campos={"SUP": "sum"}))
+```
+
+**La pendiente depende de `RESOLUCION`:** una celda gruesa suaviza el escarpe y una fina mide el microrrelieve y el ruido. Si se cita la clase alta, repite con el doble de `RESOLUCION` y entrega las dos cifras como banda. Los jueces de P1 a P3 comparan contra la carta de curvas: sin ella no aplican, y las curvas de M1 no la sustituyen (salen del mismo MDE).
+
+## Si solo tienes curvas: elegir la receta de pendiente
+
+**Con un MDE medido esto no hace falta: ve a M2.** Aquí el MDE se interpola de la carta, y la cadena ingenua (interpolar con los valores por defecto → pendiente → reclasificar) corre, no avisa de nada, y da una clase alta que puede estar tres veces abajo de la buena (medido: 14.86 ha con el método completo, 4.35 ha sin él). Qué receta usar depende de qué se cita:
 
 | Lo que se entrega | Receta |
 |---|---|
@@ -426,29 +524,29 @@ geo.guardar(rangos, SALIDAS / "PENDIENTES.shp")
 
 ## MDE e hidrología
 
-El MDE de pendiente es el de P1 o P2 y se guarda ANTES de nada más (R6). La rama hidrológica parte de él y el orden tiene dos trampas silenciosas:
+El MDE de pendiente es el de M2, P1 o P2 y se guarda ANTES de nada más (R6). Para cuencas, súbele el margen hasta cubrir el área aguas arriba: con solo el predio queda cortada. La rama hidrológica parte de él y el orden tiene dos trampas silenciosas:
 
 1. **Rellena ANTES de quemar** (R6). Si no vas a quemar, no rellenes: `acondicionar_mde` lo hace solo.
 2. **El `umbral` va en CELDAS y no es portable**: a `h` m/px, `k` celdas son `k·h²/10000` ha. Se declara en superficie y se deriva con `umbral_celdas`.
 
 ```python
-# mde, tf, p, predio, curvas, cauces y SALIDAS: los de P1 (o P2 con el MDE del TIN)
+# mde, tf, predio y SALIDAS: los de M2 o P1 (o P2 con el MDE del TIN); cauces, solo si se quema
 
-# ── CONFIG (además de la de P1 o P2) ───────────────────────────────────
+# ── CONFIG (además de la de M2, P1 o P2) ───────────────────────────────
 AREA_APORTADORA_HA = 1.25  # declarado: lo que hace que una vaguada sea cauce
 PROFUNDIDAD_QUEMA = 5  # declarado: unidades del MDE que baja el cauce; solo en el MDE de flujo (R6)
 
 h = tf.a  # lado de celda de ESTE MDE, del transform y no de una constante
 
 # ── 1. QUEMAR (opcional; con el TIN con quiebres no se quema) ──────────
-cauces = geo.reproyectar(cauces, curvas.crs, "cauces")  # R3: quemar_cauces no alinea
+cauces = geo.reproyectar(cauces, predio.crs, "cauces")  # R3: quemar_cauces no alinea
 mde_h = geo.rellenar_nodata(mde)  # ANTES de quemar
 mde_h, n = geo.quemar_cauces(mde_h, geo.disolver(cauces), tf, profundidad=PROFUNDIDAD_QUEMA)
 if n == 0:
     raise ValueError("ningun pixel quemado: revisa el CRS de la hidrologia")
 
 # ── 2. ACONDICIONAR: pysheds lee de disco ──────────────────────────────
-geo.guardar_raster(mde_h, SALIDAS / "MDE_HIDRO.tif", tf, curvas.crs)
+geo.guardar_raster(mde_h, SALIDAS / "MDE_HIDRO.tif", tf, predio.crs)
 grid, dem = geo.acondicionar_mde(SALIDAS / "MDE_HIDRO.tif")  # float64: no se guarda (R6)
 
 # ── 3. FLUJO ───────────────────────────────────────────────────────────
@@ -464,7 +562,7 @@ micro = geo.calcular_superficie(micro, campo="SUP")  # SUP: el .shp corta a 10 c
 TOL = geo.tolerancia_rasterizacion_ha(geo.longitud_total_m(predio), h)  # derivada, no tecleada
 geo.comprobar_particion([micro], predio, tolerancia_ha=TOL)  # NO recortes antes: empeora el cierre
 geo.guardar(red, SALIDAS / "RED_DRENAJE.shp")
-geo.guardar_raster(orden, SALIDAS / "ORDEN.tif", tf, curvas.crs)
+geo.guardar_raster(orden, SALIDAS / "ORDEN.tif", tf, predio.crs)
 ```
 
 Qué mirar en la consola:
@@ -635,6 +733,8 @@ Cada fila es un fallo que ya pasó. La columna del medio es lo que de verdad lo 
 | la clase alta se encoge sin explicación | `vecinos` en el default 48 (terraceo), o la clase sieveada como mancha | `vecinos="medir"` y `exentos=[CLASE_ALTA]` (P1) |
 | el rango >100 % se dispara | rizo del spline: `h` cerca de λ/4 | mide `amplitud_rizo` y vuelve a derivar (P1, paso 4) |
 | mucha superficie "SIN ORIENTACION", el rango más bajo inflado, o `Aviso interpolar_mde: ... son planos exactos a la cota de una curva` | mesetas falsas a cota de curva: TIN (triángulos con sus tres vértices en una curva; los `quiebres` solo las quitan en vaguadas) o spline (todos los `vecinos` en una curva: muestreo mucho más fino que la separación, o pocos `vecinos`). Salen a 0 % y sin orientación, iguales a un llano | TIN: rangos bajos y exposición de un MDE spline (P3). Spline: acerca `intervalo_muestreo` a la separación o sube `vecinos` (`derivar_parametros` da los dos). `planos_de_curva` da la máscara |
+| las curvas salen rotas, dentadas o con muchos anillos de pocos metros | ruido de un MDE fino | `reproyectar_raster(..., res_destino=)` a una celda más gruesa antes de trazar (M1) |
+| dos curvas de distinta cota se cruzan | `simplificar` con tolerancia grande: no mira a la vecina | baja la tolerancia, o engrosa el MDE en vez de simplificar (M1) |
 | `detectar_cota` avisa de una cota fuera de escalera | curva mal capturada: hace un pico falso | si cae dentro del cuadro de recorte, quítala (`seleccionar_por_atributo`) o corrígela |
 | `Aviso interpolar_mde: N ha del MDE sin dato de origen` | el extent de salida se sale de la envolvente de las curvas: el interpolador no extrapola, sale NaN y aguas abajo es hueco (pendiente NaN, código -1 al reclasificar) | en este orden: 1) sube `margen_borde_celdas` en `cuadros_mde` y recorta del archivo COMPLETO (recortar dos veces no devuelve lo que el primer recorte tiró); 2) comprueba que las curvas de verdad rebasan `cuadro_salida`, si la cartografía se acaba en el lindero hace falta otra fuente; 3) si no la hay, encoge `cuadro_salida`: mejor entregar menos superficie que inventarla (R8) |
 | `Aviso acumulacion_flujo: N celda(s) INTERIOR(es) sin salida de flujo` | sumideros del priority-flood | mira la fracción y `ES_SUMIDER`; `rellenar_sumideros` con su `informe` |
@@ -647,7 +747,7 @@ Cada fila es un fallo que ya pasó. La columna del medio es lo que de verdad lo 
 
 ## Lo que la librería no hace
 
-No hace teledetección clasificada, ni geocodificación, ni se conecta con SIG de escritorio. El único servicio externo es Earth Search (Sentinel-2); OpenStreetMap se baja a mano y se lee con `cargar(ruta, capa="lines")`. No dibuja mapas finales: `lamina` arma PNG de revisión y `vista_previa` un PNG en grises, los dos opcionales y fuera del entregable. Produce capas, rásters y números con procedencia; la cartografía final se arma en el SIG.
+No convierte nubes de puntos (LAS/LAZ) en MDE: el trabajo empieza con el ráster de terreno ya hecho. No hace teledetección clasificada, ni geocodificación, ni se conecta con SIG de escritorio. El único servicio externo es Earth Search (Sentinel-2); OpenStreetMap se baja a mano y se lee con `cargar(ruta, capa="lines")`. No dibuja mapas finales: `lamina` arma PNG de revisión y `vista_previa` un PNG en grises, los dos opcionales y fuera del entregable. Produce capas, rásters y números con procedencia; la cartografía final se arma en el SIG.
 
 ## API pública
 
@@ -670,14 +770,14 @@ Todo FALLA sale en español y con la función delante: `ValueError` para datos y
 | .csv, .xlsx con columnas X/Y | `cargar_puntos(ruta, x=, y=, epsg=)`; en `convertir`, `x=, y=, crs=` | `cargar` no: un CSV no trae geometría ni CRS (FALLA y remite aquí). .xls no: guárdalo como .xlsx |
 | .tif, .asc, .img (ráster) | `cargar_raster`, `cargar_bandas` | Cualquier ráster que abra rasterio |
 
-Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .kml, .kmz y .dxf (DXF solo guarda `Layer` y la geometría: las demás columnas se descartan y AVISA). .csv y .xlsx guardan la tabla: los puntos con sus coordenadas, las líneas y polígonos solo con atributos. Otra extensión FALLA antes de escribir.
+Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .kml, .kmz y .dxf (DXF solo guarda `Layer` y la geometría: las demás columnas se descartan y AVISA; `z="cota"` pasa la cota a la elevación). .csv y .xlsx guardan la tabla: los puntos con sus coordenadas, las líneas y polígonos solo con atributos. Otra extensión FALLA antes de escribir.
 
 **Sobrescribir no pierde el anterior.** `guardar`, `exportar_tabla`, `guardar_raster`, `vista_previa` y `lamina` escriben en una carpeta temporal `~...` dentro de la carpeta destino; solo al terminar, el archivo nuevo y sus compañeros (.shx/.dbf/.prj del .shp, .dat/.map del .tab, .xsd/.gfs del .gml, .tif.aux.xml) reemplazan al juego anterior entero. Si el disco se llena o el archivo está abierto, el anterior queda como estaba. TRAMPA: un .gpkg o .kml que ya existe se copia primero para conservar sus otras capas, así que ahí el disco necesita espacio para los dos. FALLA si el .gpkg tiene su `-wal` o `-journal` al lado (abierto en QGIS o cerrado a medias): ciérralo, o ábrelo y ciérralo una vez. AVISA con la ruta si algo del anterior no pudo volver (queda en `~...-anterior`, junto al destino) o si la carpeta temporal no se pudo borrar.
 
 - `cargar(ruta, capa=None, bbox=None, crs=None)` → GeoDataFrame (formatos: tabla de arriba). `capa` elige en multicapa (`listar_capas`). `bbox` (capa, geometría o tupla, en cualquier CRS) lee SOLO las entidades que tocan esa ventana: no recorta, `recortar` sigue haciendo falta. Con cartografía estatal es memoria, no comodidad. `crs` ASIGNA el CRS cuando el archivo no lo trae (DXF nunca: `cargar("plano.dxf", crs=32613)`; la capa de CAD va en la columna `Layer`). Una carpeta que no es .gdb y no tiene .shp legibles FALLA: pasa el archivo de dentro. FALLA si no hay CRS y no se pasa, o si lo trae distinto. KML/KMZ: si todas las `description` traen la tabla HTML de ArcGIS, sus campos salen como columnas. VER: R4.
 - `cargar_puntos(ruta, x="x", y="y", epsg=None, orden=None)` → puntos desde CSV/.xlsx. El CSV puede venir de Excel en español: `,` o `;` (con `;`, coma decimal), UTF-8 o cp1252. `epsg` fija el CRS (código EPSG, `"EPSG:32613"` o el `.crs` de otra capa); FALLA sin él, como `cargar`, con un EPSG que no existe, con `x == y` y con un .xlsx dañado. Una fila sin coordenada queda con geometría nula y AVISA. `orden` ordena filas antes de convertir a línea o polígono; en un empate respeta el orden del archivo, y FALLA si esa columna mezcla números y texto, igual que `ordenar_filas`.
 - `convertir(entrada, salida, capa=None, gpx_como=None, x=None, y=None, crs=None, transformar=None)`: `cargar` + `guardar` en una línea. Con `x`/`y` lee la tabla con `cargar_puntos` (`crs` obligatorio, el de esas columnas); un .gpx va por `cargar_gpx` (autodetecta la capa con datos); el resto por `cargar` con `capa` y `crs`. `transformar(gdf) -> gdf` va entre cargar y guardar: `convertir("p.csv", "l.shp", x="X", y="Y", crs=32613, transformar=geo.puntos_a_linea)`.
-- `guardar(gdf, ruta, gpx_como=None, anchos=None, decimales=None)`: formato por extensión; .csv/.xlsx escribe la tabla con `exportar_tabla` y, si son puntos, sus coordenadas (un multipunto, una fila por punto); de líneas o polígonos solo los atributos, con AVISO; .gpx/.kml/.kmz/.geojson reproyectan a EPSG:4326 (GeoJSON según RFC 7946, sin `crs`: para UTM usa .gpkg). KML/KMZ FALLAN si hay geometrías inválidas (`reparar_geometrias` antes). En .shp los nombres que ArcGIS no admite pasan a letras, dígitos y `_`, y AVISA del texto de más de 254 bytes (el .dbf lo corta). **A GPX no elijas el tipo: lo decide la geometría.** Puntos → waypoints, líneas → track, polígonos → contorno como track. Las entidades sin coordenada se descartan con AVISO; si no queda ninguna, FALLA. Solo viajan los campos del esquema GPX 1.1 (name, cmt, desc, src, sym, type, ele, time; en tracks y rutas, number en vez de sym/ele/time), sin importar mayúsculas; el resto se descarta con AVISO: si importan, guarda en .gpkg o .kml. AVISA si se pasan los límites de importación de Garmin (10 000 puntos por track, 200 por ruta, 500 waypoints). No pases `gpx_como`; solo `gpx_como="route"` y solo si se piden rutas (AVISA si la capa no tiene líneas). `anchos` (solo .shp, manda sobre lo automático) fija el ancho del campo en el .dbf: `{"CLASE": 50}`, `{"SUP": (12, 4)}`. `decimales` (solo .gpx/.kml/.kmz): decimales de grado, 6 por defecto (~10 cm); FALLA con otro formato. AVISA si una columna de área o longitud ya no cuadra con la geometría (R2; también `Shape_Area`, `SUP_HA`, `Shape_Leng` de ESRI, y en 4326 contra el elipsoide). FALLA si un valor no cabe en `anchos` (el texto cuenta BYTES: una letra acentuada ocupa 2).
+- `guardar(gdf, ruta, gpx_como=None, anchos=None, decimales=None, z=None)`: formato por extensión; `z` (solo .dxf) es la columna numérica que va a la elevación de cada entidad y, si no hay columna `Layer`, también a su capa de CAD (`cota_2350`): FALLA con otro formato o con valores vacíos; .csv/.xlsx escribe la tabla con `exportar_tabla` y, si son puntos, sus coordenadas (un multipunto, una fila por punto); de líneas o polígonos solo los atributos, con AVISO; .gpx/.kml/.kmz/.geojson reproyectan a EPSG:4326 (GeoJSON según RFC 7946, sin `crs`: para UTM usa .gpkg). KML/KMZ FALLAN si hay geometrías inválidas (`reparar_geometrias` antes). En .shp los nombres que ArcGIS no admite pasan a letras, dígitos y `_`, y AVISA del texto de más de 254 bytes (el .dbf lo corta). **A GPX no elijas el tipo: lo decide la geometría.** Puntos → waypoints, líneas → track, polígonos → contorno como track. Las entidades sin coordenada se descartan con AVISO; si no queda ninguna, FALLA. Solo viajan los campos del esquema GPX 1.1 (name, cmt, desc, src, sym, type, ele, time; en tracks y rutas, number en vez de sym/ele/time), sin importar mayúsculas; el resto se descarta con AVISO: si importan, guarda en .gpkg o .kml. AVISA si se pasan los límites de importación de Garmin (10 000 puntos por track, 200 por ruta, 500 waypoints). No pases `gpx_como`; solo `gpx_como="route"` y solo si se piden rutas (AVISA si la capa no tiene líneas). `anchos` (solo .shp, manda sobre lo automático) fija el ancho del campo en el .dbf: `{"CLASE": 50}`, `{"SUP": (12, 4)}`. `decimales` (solo .gpx/.kml/.kmz): decimales de grado, 6 por defecto (~10 cm); FALLA con otro formato. AVISA si una columna de área o longitud ya no cuadra con la geometría (R2; también `Shape_Area`, `SUP_HA`, `Shape_Leng` de ESRI, y en 4326 contra el elipsoide). FALLA si un valor no cabe en `anchos` (el texto cuenta BYTES: una letra acentuada ocupa 2).
 - `comprobar_nombres_shp(gdf)` → dict `{columna: motivo}` de las que no sobreviven a un .shp (corte a 10 caracteres, colisión o caracteres que ArcGIS no admite); vacío = pasan. Aviso anticipado, no renombra: elige tú un nombre corto con sentido.
 - `exportar_tabla(gdf, ruta, hoja="Hoja1")`: tabla sin geometría a .csv (UTF-8 con BOM) o .xlsx; para que los puntos lleven X/Y, `guardar`. En .xlsx: pestaña `hoja`, encabezado fijo, ancho por contenido, fechas DD/MM/AAAA. AVISA de área obsoleta como `guardar`.
 - `cargar_waypoints(ruta)`: waypoints GPX con tabla limpia (NAME, LAYER, ELEVATION, time ISO UTC, sym).
@@ -764,7 +864,7 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `calcular_longitud(gdf, campo=None, unidad="m", decimales=2)`: columna de longitud (`"m"`, `"km"`), cualquier CRS; en polígonos es el perímetro. VER: R2.
 - `calcular_coordenadas(gdf, crs=None, formato="decimal", decimales=None)`: coordenadas de cada PUNTO en `crs` sin mover la geometría (`LAT`/`LON` o `X`/`Y`; `formato="gms"` en texto). FALLA con líneas o polígonos (usa `entidad_a_punto`), con multipuntos (usa `separar_multipartes`: el centroide caería donde no hay ningún punto) y con `gms` en CRS proyectado.
 - `medir_geodesico(gdf)`: añade `SUP_GEO` (ha) y `LONG_GEO` (m) sobre el elipsoide; imprime la diferencia contra el cálculo plano.
-- `simplificar(gdf, tolerancia, conservar_topologia=True)`: con polígonos simplifica la cobertura (los vecinos siguen encajando); la tolerancia es por área, usa el tamaño de píxel. FALLA si la capa de polígonos no es una partición; las juntas en T de `poligonizar` las noda sola.
+- `simplificar(gdf, tolerancia, conservar_topologia=True)`: con polígonos simplifica la cobertura (los vecinos siguen encajando); la tolerancia es por área, usa el tamaño de píxel. FALLA si la capa de polígonos no es una partición; las juntas en T de `poligonizar` las noda sola. TRAMPA: las líneas van cada una por su cuenta, y dos curvas de nivel vecinas pueden cruzarse. VER: M1.
 - `cerrar_microhuecos(gdf, distancia)`: cada rendija entre 2+ polígonos va al vecino de borde más largo. No conoce la zona: `recortar` otra vez después. Tras `poligonizar` no hace falta.
 - `rellenar_huecos(gdf, area_max_ha=None)`: quita anillos interiores ≤ `area_max_ha` (ponle la UMM); `None` los quita todos, también el claro real. Antes de `calcular_superficie`.
 - `subdividir_por_area(gdf, area_max_ha, campo_area="superficie_ha", min_esquirla=100)`: parte polígonos grandes por bisección. Las piezas nuevas llevan su área en `campo_area`; si la columna no existe se crea para todas las filas. AVISA si quedan piezas por encima del máximo.
@@ -798,7 +898,7 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `sombreado(mde, resolucion, azimut=315.0, altitud=45.0, z_factor=1.0)` → uint8 0-255 (Horn). 0 es NoData y sombra total.
 - `estadisticas_zonales(arr, transform, zonas, campo, estadisticas=("media", "min", "max", "n"))` → DataFrame por zona con `n_celdas` y `n_nan`; una celda es de la zona si su centro cae dentro. AVISA de zonas más chicas que el píxel. FALLA con zonas solapadas (`resolver_por_prioridad`) o si ninguna cubre una celda (otro CRS).
 - `alinear_rasters(referencia, *otros, metodo=bilinear)` → arrays en la malla de `referencia`; cada ráster es `(arr, transform, crs)`. TRAMPA: misma forma con distinto transform se suma sin error y da basura. Categóricos: `nearest`.
-- `curvas_de_nivel(mde, transform, crs, equidistancia, base=0.0, campo="cota")` → líneas con `campo`, niveles `base + k*equidistancia`. QA del MDE contra las curvas de partida con `concordancia_lineas`.
+- `curvas_de_nivel(mde, transform, crs, equidistancia, base=0.0, campo="cota")` → líneas con `campo`, niveles `base + k*equidistancia`, en las unidades de z del MDE. El NaN corta la curva. No suaviza: un MDE ruidoso se engrosa antes con `remuestrear` o `reproyectar_raster`. También es el control de un MDE interpolado: compáralas con las de partida con `concordancia_lineas`. VER: M1.
 - `vista_previa(capa_o_array, ruta, transform=None, ancho_px=1200)`: PNG en grises para mirar (array estirado p2-p98, capa en blanco; tupla `(array, capa)` con `transform`). No es una lámina. Opcional; no va al entregable.
 - `calcular_orientacion(mde, resolucion, unidad="clase", z_factor=1.0, invalidar=None)`: Horn 3x3. `"clase"` → uint8 0 = sin orientación (NoData o exactamente plano), 1 N, 2 E, 3 S, 4 O; `"grados"` → 0-360 con NaN. TRAMPA: en un TIN el plano es artefacto; para entregar, `orientacion + 1` y "SIN ORIENTACION", no "PLANO". VER: P3.
 - `calcular_pendiente(mde, resolucion, unidad="porcentaje", z_factor=1.0, invalidar=None)` → float32. Horn 3x3; `resolucion` = el `transform`, no una constante. Regla NoData 7 de 8. `z_factor=0.3048` con z en pies. 100 % = 45°. Recibe el NaN intacto (R8).

@@ -135,6 +135,14 @@ Para comparar métodos se mide qué fracción del largo del escarpe de la carta 
 
 ## 4. Del vector al MDE
 
+Esta sección aplica cuando la carta de curvas es la única fuente de altura. Con un MDE medido (LiDAR, dron, oficial) se parte de él.
+
+### Curvas desde un MDE ya hecho
+
+`curvas_de_nivel` no suaviza, y la receta M1 engrosa el MDE antes de trazar. Medido en una superficie sintética de 1 km con píxel de 1 m y ruido de 0.14 m, curvas cada 5 m: 247 curvas, 172 de menos de 20 m; remuestreado a 2 m, 30 de 102; a 5 m, 3 de 73. Un filtro gaussiano de 3 píxeles dio casi lo mismo (2 de 72) con cinco veces más vértices, así que no se añadió una función de suavizado.
+
+Aligerar con `simplificar` es peor: trata cada línea por su cuenta. Con curvas cada 1 m, 129 cruces entre cotas distintas con tolerancia de 5 m, y ninguno con 1 y 2 m.
+
 ### La separación entre curvas se mide por G'(0)
 
 La separación media se calculaba como área entre longitud de curvas. El zigzag del trazo la sesga a la baja: 59.36 m contra **74.93 m** medidos por la derivada en cero de la escalera de buffers, un 26 % menos, y con el valor sesgado la clase de más de 100 % daba 7.16 ha en vez de 4.37. La separación así medida es una media armónica dominada por lo empinado, y subestima los llanos.
@@ -298,6 +306,7 @@ Se revisó cada formato que escribe `guardar` contra el estándar y contra lo qu
 - **Nombres de campo que el formato no admite, renombrados con aviso.** Es la excepción a "no se renombra" de arriba, y por la gravedad: `<ogr:SUP (ha)>` no es XML, y ese GPX no abría en NINGÚN programa; ArcGIS rechaza espacios y paréntesis en un .shp. Se pasa a ASCII porque qué acepta cada GPS fuera de él no está documentado.
 - **Coordenadas a 6 decimales en GPX, KML y GeoJSON** (~10 cm). GDAL escribía 15: nanómetros que nadie midió, el archivo un 50 % más pesado. En el GPX de Cuyutlán los 94 vértices quedaron idénticos a los de Global Mapper.
 - **Avisos, sin quitar nada:** texto de más de 254 bytes en .shp, y tracks de más de 10 000 puntos, rutas de más de 200 o más de 500 waypoints (límites de importación de Garmin).
+- **DXF con la cota en la elevación.** DXF no guarda atributos, y unas curvas sin cota no sirven en CAD. `guardar(curvas, "curvas.dxf", z="cota")` la pasa a la Z y, si no hay columna `Layer`, pone una capa por cota. Se pide y no se adivina: nada en la capa dice qué columna es la elevación.
 - **.csv y .xlsx son la tabla, con X/Y si son puntos (2.2.0).** Antes `guardar` mandaba el .csv al driver de GDAL, que fallaba con cualquier geometría ("Could not set geometry"); el .xlsx ni se aceptaba. Ahora escribe con `exportar_tabla` y, si la capa es de puntos, añade sus coordenadas con `calcular_coordenadas`. Un multipunto sale en una fila por punto, porque una fila lleva una sola coordenada. Las filas sin geometría se conservan con la coordenada vacía: partir multipuntos con `explode` las tiraba, y una fila sin coordenada de un CSV desaparecía de la tabla sin aviso. De líneas o polígonos solo van los atributos, con aviso: no hay una coordenada que poner, y elegir una es `entidad_a_punto`. Para que `guardar` (capa 1) pueda llamar a `calcular_coordenadas`, esta pasó de `geometria` a `proyeccion` (capa 0); no dependía de nada de `geometria`.
 
 ### Convertir elige el lector (2.2.0)

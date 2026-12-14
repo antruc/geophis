@@ -2075,8 +2075,8 @@ def simplificar(
     capa no se toca (`simplify_boundary=False`): con la capa ya recortada contra
     el predio, moverlo cambiaría la superficie total contra la referencia. Con
     líneas, puntos, mezcla o `conservar_topologia=False`, simplifica cada
-    geometría por su cuenta (`simplify` de shapely, Douglas-Peucker). Devuelve
-    copia.
+    geometría por su cuenta (`simplify` de shapely, Douglas-Peucker): dos curvas
+    de nivel vecinas pueden acabar cruzándose. Devuelve copia.
 
     Falla con `ValueError` si la capa de polígonos no es una partición (hay
     solapes o bordes casi coincidentes): `simplify_coverage` no avisa y

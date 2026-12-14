@@ -1,8 +1,8 @@
 # geophis
 
-**Una función en español por tarea SIG, del shapefile y las curvas de nivel a
-las hectáreas por clase de una memoria técnica. Scripts que se leen como la
-tarea y que una IA puede escribir por ti.**
+**Una función en español por tarea SIG, del shapefile y el MDE a las curvas de
+nivel, la pendiente y las hectáreas por clase de una memoria técnica. Scripts que
+se leen como la tarea y que una IA puede escribir por ti.**
 
 [![PyPI](https://img.shields.io/pypi/v/geophis)](https://pypi.org/project/geophis/)
 ![Python 3.11 a 3.14](https://img.shields.io/badge/python-3.11%20a%203.14-3776AB?logo=python&logoColor=white)
@@ -26,24 +26,24 @@ tarea y que una IA puede escribir por ti.**
 
 ## Para qué sirve
 
-Para automatizar el trabajo forestal y territorial que termina en un entregable: shapefiles, rásters y cifras de superficie. En vez de repetir clics en QGIS o ArcGIS, escribes un script que se lee como la tarea (`cargar`, `recortar`, `interpolar_mde`, `calcular_pendiente`, `guardar`) y lo vuelves a correr cuando cambia un dato. Por debajo usa geopandas y shapely (vector), rasterio (ráster), pyproj (proyecciones) y scipy (análisis espacial), sin que tengas que repetir su sintaxis.
+Para automatizar el trabajo forestal y territorial que termina en un entregable: shapefiles, rásters y cifras de superficie. En vez de repetir clics en QGIS o ArcGIS, escribes un script que se lee como la tarea (`cargar`, `recortar`, `calcular_pendiente`, `curvas_de_nivel`, `guardar`) y lo vuelves a correr cuando cambia un dato. Por debajo usa geopandas y shapely (vector), rasterio (ráster), pyproj (proyecciones) y scipy (análisis espacial), sin que tengas que repetir su sintaxis.
 
-Úsala cuando repites el mismo proceso en cada predio, o cambia un dato y hay que rehacer el MDE, la pendiente y las superficies.
+Úsala cuando repites el mismo proceso en cada predio, o cambia un dato y hay que rehacer las curvas, la pendiente y las superficies.
 
 **Qué cubre:**
 
 - **Vector y tabla:** cargar, guardar y convertir entre shp, gpkg, geojson, gpx, kml, kmz, CSV y Excel (`convertir("puntos.xlsx", "puntos.kmz", x="X", y="Y", crs=32613)` en una línea); recortar, disolver, zona de influencia, superficies, uniones y edición de campos
-- **Ráster y terreno:** MDE desde curvas de nivel, pendiente, clases por rangos sin moteado, índices de vegetación y rutas sobre el terreno o una red de caminos
+- **Ráster y terreno:** curvas de nivel y pendiente desde un MDE (LiDAR, dron u oficial), clases por rangos sin moteado, índices de vegetación y rutas sobre el terreno o una red de caminos. Si solo tienes una carta de curvas, también interpola el MDE
 - **Hidrología:** flujo, red de drenaje, orden de cauces, cuencas y microcuencas
 - **Sentinel-2:** la imagen más limpia de una temporada sobre el predio, sin cuenta ni token, con la cita obligatoria y una lámina PNG de revisión
-- **Recetas completas** en [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md): de las curvas a las hectáreas por clase de pendiente, o del MDE a las cuencas, con todo lo que se decide en un bloque `CONFIG`
+- **Recetas completas** en [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md): del MDE a las curvas de nivel, a las hectáreas por clase de pendiente o a las cuencas, con todo lo que se decide en un bloque `CONFIG`
 
 **Lo que te ahorra frente a un script con geopandas y rasterio a secas,** donde estos errores pasan sin avisar:
 
 - Capas en CRS distintos: `recortar`, `intersecar`, `borrar` y `union_espacial` reproyectan la segunda capa solas
 - Superficie vieja: si recortas después de calcular las hectáreas, `guardar` avisa que la columna ya no corresponde
 - Huecos o doble conteo: `comprobar_particion` dice en hectáreas cuánto falta o sobra para que las clases sumen el predio
-- Terreno inventado: el MDE no extrapola fuera de las curvas, deja sin dato y avisa cuántas hectáreas quedaron así
+- Terreno inventado: donde el MDE no tiene dato no se rellena, y sale como clase `SIN DATO` con sus hectáreas
 - Errores en español que dicen qué falló y cómo arreglarlo, en vez de un error técnico de GDAL en inglés
 
 **Cifras que se pueden defender.** Los números que el script no decide (resolución del MDE, umbrales, superficie mínima de una mancha) se miden desde tus propios datos o se derivan de lo que tú declaras (la escala, los rangos), no se copian de otro predio. Si alguno quedó sin elegir, la comprobación que exige `GEOPHIS.md` detiene el script, y la librería imprime en consola de dónde salió cada número para revisarlo.
@@ -73,7 +73,7 @@ En Windows, si `pip` no se reconoce, usa `py -m pip install geophis`
 **En un chat (Claude Desktop, ChatGPT u otro):**
 
 1. Crea un Proyecto en Claude (o el asistente que uses) y sube [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md) como contexto del proyecto
-2. Pide la tarea en lenguaje normal: "recorta las curvas al predio, saca el MDE y clasifica la pendiente en 0 a 15, 15 a 30 y más de 30 %". Lo que decides tú (los rangos, la escala) va en el pedido; lo que se puede medir, como la resolución del MDE, lo mide el script. Si falta una decisión, la IA pregunta antes de escribir código
+2. Pide la tarea en lenguaje normal: "del MDE del predio, saca las curvas cada 5 m y clasifica la pendiente en 0 a 15, 15 a 30 y más de 30 %". Lo que decides tú (los rangos, la escala, la equidistancia) va en el pedido; lo que se puede medir, como la zona UTM, lo mide el script. Si falta una decisión, la IA pregunta antes de escribir código
 3. Corre el script que te devuelve: `python mi_script.py`
 4. Pega la salida de consola completa en la conversación. Los avisos de la librería salen por consola, y es lo que la IA necesita para corregir
 
@@ -110,12 +110,12 @@ Scripts completos en [`ejemplos/`](https://github.com/antruc/geophis/tree/main/e
 
 | Archivo | Para qué |
 |---|---|
-| [`src/geophis/GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md) | La documentación completa, para personas y para IA: todas las funciones de `__all__` con su firma y sus trampas, las reglas y las recetas de MDE, pendientes e hidrología. La sección "Para la IA" es solo para la IA. Es también el único archivo de geophis que hay que cargar en un Proyecto de Claude |
+| [`src/geophis/GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md) | La documentación completa, para personas y para IA: todas las funciones de `__all__` con su firma y sus trampas, las reglas y las recetas de curvas de nivel, pendientes e hidrología. La sección "Para la IA" es solo para la IA. Es también el único archivo de geophis que hay que cargar en un Proyecto de Claude |
 | [`docs/DECISIONES.md`](https://github.com/antruc/geophis/blob/main/docs/DECISIONES.md) | Para personas: las mediciones que justifican cada regla y las alternativas descartadas. No se sube al Proyecto |
 | [`docs/API.md`](https://github.com/antruc/geophis/blob/main/docs/API.md) | Índice para buscar una función por nombre: una línea por función, con enlace a su entrada completa en `GEOPHIS.md` |
 | [`docs/NORMAS.md`](https://github.com/antruc/geophis/blob/main/docs/NORMAS.md) | Ejemplo de normas de trabajo. En Claude Desktop se pega su texto en "Instrucciones" (no se sube como archivo); con un agente se copia como `AGENTS.md` en la carpeta de trabajo |
 | [`skills/geophis/`](https://github.com/antruc/geophis/tree/main/skills/geophis) | Skill para agentes que ejecutan código (Claude Code, Codex, Cursor...): les hace leer el `GEOPHIS.md` del paquete instalado |
-| [`ejemplos/`](https://github.com/antruc/geophis/tree/main/ejemplos) | Scripts completos: `caminos.py` (buffer jerárquico), `hidrologia.py` (buffer por condición), `mde.py` (curvas a MDE) |
+| [`ejemplos/`](https://github.com/antruc/geophis/tree/main/ejemplos) | Scripts completos: `caminos.py` (buffer jerárquico), `hidrologia.py` (buffer por condición), `curvas.py` (MDE a curvas de nivel), `mde.py` (el inverso, si solo hay curvas) |
 
 ## Convenciones
 
@@ -146,7 +146,7 @@ ruff format src tests ejemplos  # formateo
 | [src/geophis/geometria.py](src/geophis/geometria.py) | Recortar, disolver, zona de influencia, fusionar, solapes, superficies |
 | [src/geophis/tabla.py](src/geophis/tabla.py) | Tabla de atributos: seleccionar, resumir, unir y editar campos |
 | [src/geophis/proyeccion.py](src/geophis/proyeccion.py) | CRS, reproyección, detección de la zona UTM y coordenadas de puntos |
-| [src/geophis/raster.py](src/geophis/raster.py) | E/S ráster, remuestreo, MDE desde curvas, pendiente y rutas |
+| [src/geophis/raster.py](src/geophis/raster.py) | E/S ráster, remuestreo, curvas de nivel, pendiente, rutas y MDE desde curvas |
 | [src/geophis/zonas.py](src/geophis/zonas.py) | De un ráster continuo a polígonos por rangos (reclasificar, sieve, poligonizar) |
 | [src/geophis/hidrologia.py](src/geophis/hidrologia.py) | Flujo D8, red de drenaje y cuencas (único módulo que usa pysheds) |
 | [src/geophis/satelite.py](src/geophis/satelite.py) | Sentinel-2 L2A por Earth Search y lectura por ventana |

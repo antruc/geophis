@@ -1,6 +1,9 @@
 """
 Ejemplo: construcción de un MDE desde curvas de nivel + hidrología.
 
+Solo para cuando la carta de curvas es la única fuente de altura. Con un MDE
+ya hecho (LiDAR, dron, oficial) se parte de él: ver `curvas.py`.
+
 Produce dos rasters que no son intercambiables:
 
 - MDE_BASE.tif: el terreno tal como se interpoló, CON su NoData intacto y sin

@@ -737,6 +737,7 @@ def guardar(
     gpx_como: str | None = None,
     anchos: dict[str, Any] | None = None,
     decimales: int | None = None,
+    z: str | None = None,
 ) -> str | PathLike[str]:
     """Guarda un GeoDataFrame en disco.
 
@@ -779,6 +780,11 @@ def guardar(
         redondea en silencio una capa proyectada. Se redondea DESPUÉS de pasar
         a 4326 y solo la coordenada (no `set_precision`, que ajusta a rejilla
         y puede colapsar un polígono chico); los vértices no cambian.
+    z : str, solo .dxf
+        Columna numérica que se escribe como elevación (Z) de cada entidad:
+        `guardar(curvas, "curvas.dxf", z="cota")`. Sin columna `Layer`, además
+        pone cada valor en su capa de CAD (`cota_2350`). Sustituye la Z que
+        traiga la geometría. Falla con un valor vacío o no numérico.
 
     Antes de escribir, avisa si una columna de área (SUP, superficie_ha...) ya
     no cuadra con la geometría: pista de que se calculó antes de recortar o
@@ -793,6 +799,10 @@ def guardar(
         raise ValueError(
             f"guardar: decimales= solo aplica a {sorted(_DRIVERS_GEO)} (lon/lat); "
             f"'{ext}' guarda la coordenada completa"
+        )
+    if z is not None and ext != ".dxf":
+        raise ValueError(
+            f"guardar: z= solo aplica a .dxf; '{ext}' ya guarda '{z}' como atributo"
         )
     if ext in _EXT_TABLA:
         if anchos:
@@ -877,7 +887,7 @@ def guardar(
                     gdf.to_file(tmp, driver=_DRIVERS_GEO[ext], **opciones)
     else:
         if ext == ".dxf":
-            gdf = _a_esquema_dxf(gdf, ruta)
+            gdf = _a_esquema_dxf(gdf if z is None else _con_z(gdf, z))
         with _traducir_avisos(), _escribir_aparte(ruta) as tmp:
             gdf.to_file(tmp)
 
@@ -1173,7 +1183,29 @@ def _escribir_kmz(
             z.write(kml, "doc.kml")
 
 
-def _a_esquema_dxf(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
+def _con_z(gdf: gpd.GeoDataFrame, campo: str) -> gpd.GeoDataFrame:
+    """Pasa `campo` a la Z de la geometría y, si no hay `Layer`, a la capa de CAD."""
+    if campo not in gdf.columns or campo == gdf.geometry.name:
+        raise ValueError(f"guardar: z='{campo}' no es una columna de la capa")
+    valores = pd.to_numeric(gdf[campo], errors="coerce").to_numpy(dtype=float)
+    malos = int((~np.isfinite(valores)).sum())
+    if malos:
+        raise ValueError(
+            f"guardar: z='{campo}' tiene {malos} valor(es) vacíos o no numéricos, "
+            "y en el DXF quedarían sin elevación"
+        )
+    gdf = gdf.copy()
+    if "Layer" not in gdf.columns:
+        gdf["Layer"] = [f"{campo}_{v:.10g}" for v in valores]
+    # force_2d antes: force_3d respeta la Z que ya exista
+    plana = shapely.force_2d(gdf.geometry.to_numpy())
+    gdf[gdf.geometry.name] = gpd.GeoSeries(
+        shapely.force_3d(plana, valores), index=gdf.index, crs=gdf.crs
+    )
+    return gdf if campo in _CAMPOS_DXF else gdf.drop(columns=campo)
+
+
+def _a_esquema_dxf(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Deja solo las columnas que DXF admite.
 
     El driver DXF tiene esquema fijo: con cualquier otra columna GDAL falla con
@@ -1184,7 +1216,8 @@ def _a_esquema_dxf(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> gpd.GeoD
     if fuera:
         print(
             f"Aviso guardar: DXF no guarda atributos; se descartan {fuera}. "
-            "Lo que distinga entidades en CAD va en la columna `Layer`"
+            "Lo que distinga entidades en CAD va en la columna `Layer`, y la cota "
+            "en la elevación con z='columna'"
         )
         gdf = gdf.drop(columns=fuera)
     return gdf

@@ -147,6 +147,34 @@ def test_guardar_dxf_descarta_atributos_y_sobrescribe(tmp_path, gdf, capsys):
     assert list(r["Layer"]) == ["curvas"]
 
 
+def test_guardar_dxf_con_la_cota_en_z_y_en_layer(tmp_path, gdf, capsys):
+    from shapely.geometry import LineString
+
+    ruta = tmp_path / "curvas.dxf"
+    # la primera ya trae Z: manda la columna
+    g = gdf(
+        LineString([(0, 0, 7), (10, 0, 7)]),
+        LineString([(0, 5), (10, 5)]),
+        cota=[2350.0, 2352.5],
+    )
+    geo.guardar(g, ruta, z="cota")
+    assert "se descartan" not in capsys.readouterr().out
+    r = geo.cargar(ruta, crs=32613)
+    assert list(r["Layer"]) == ["cota_2350", "cota_2352.5"]
+    assert [geom.coords[0][2] for geom in r.geometry] == [2350.0, 2352.5]
+    assert "cota" in g and "Layer" not in g  # no muta la entrada
+
+    geo.guardar(g.assign(Layer="CURVAS"), ruta, z="cota")  # la Layer dada se respeta
+    assert set(geo.cargar(ruta, crs=32613)["Layer"]) == {"CURVAS"}
+
+    with pytest.raises(ValueError, match="no es una columna"):
+        geo.guardar(g, ruta, z="COTA")
+    with pytest.raises(ValueError, match="1 valor"):
+        geo.guardar(g.assign(cota=[2350.0, None]), ruta, z="cota")
+    with pytest.raises(ValueError, match="solo aplica a .dxf"):
+        geo.guardar(g, tmp_path / "curvas.shp", z="cota")
+
+
 def test_cargar_no_avisa_de_polygon_con_multipolygon(tmp_path, gdf, capsys):
     from shapely.geometry import MultiPolygon, box
 
