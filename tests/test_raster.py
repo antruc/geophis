@@ -185,6 +185,9 @@ def test_remuestrear_baja_resolucion():
     nuevo, tf_nuevo = geo.remuestrear(arr, tf10, UTM, res_destino=20)
     assert nuevo.shape == (2, 2)  # mitad de píxeles por lado
     assert tf_nuevo[0] == 20
+    # exacta, no 6.999999999999999: la celda se compara y se cita
+    fino = Affine(0.3, 0, 0, 0, -0.3, 0)
+    assert geo.remuestrear(np.ones((30, 30)), fino, UTM, res_destino=7)[1][0] == 7
 
 
 def test_remuestrear_tamano_no_divisible_no_pierde_borde():

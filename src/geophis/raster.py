@@ -127,7 +127,7 @@ def _norte_arriba(arr: FloatArray, tf: Affine) -> tuple[FloatArray, Affine]:
     """Voltea un ráster guardado de sur a norte (los .xyz de INEGI).
 
     En los lectores y no en cada función: la orientación, el
-    sombreado y remuestreo dan por hecho que la fila 0 es el norte, y al revés
+    sombreado y el remuestreo dan por hecho que la fila 0 es el norte, y al revés
     cambian norte por sur sin avisar.
     """
     if tf.e <= 0 or tf.b != 0 or tf.d != 0:
@@ -531,9 +531,16 @@ def remuestrear(
     # ceil: int() trunca y pierde la fila/columna del borde
     nuevo_ancho = math.ceil(arr.shape[1] * fx)
     nuevo_alto = math.ceil(arr.shape[0] * fy)
-    # escala el transform en vez de rehacerlo: con uno de sur a norte, dar por
-    # hecho el norte arriba dejaba el destino fuera de la fuente, todo NaN
-    tf_nuevo = transform @ Affine.scale(1 / fx, 1 / fy)
+    # con el signo de la fuente: en un transform de sur a norte, dar por hecho
+    # el norte arriba dejaba el destino fuera de la fuente, todo NaN
+    tf_nuevo = Affine(
+        math.copysign(res_destino, transform.a),
+        0.0,
+        transform.c,
+        0.0,
+        math.copysign(res_destino, transform.e),
+        transform.f,
+    )
     # NaN y no empty: con ceil la malla sobresale de la fuente y la franja
     # sobrante quedaria en 0.0 o en memoria sin inicializar
     destino = np.full((nuevo_alto, nuevo_ancho), np.nan, dtype=np.float32)
