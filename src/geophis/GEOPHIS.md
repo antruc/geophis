@@ -102,12 +102,12 @@ La ventana no siempre es el predio. Si el cálculo depende de lo que hay fuera, 
 |---|---|
 | Longitud, superficie o conteo dentro del predio | ninguno |
 | `zona_de_influencia` | la distancia del buffer: una línea de fuera mete su franja |
-| `cercano`, `repartir_por_cercania`, `thiessen` | la distancia hasta la que importa un vecino |
+| `cercano`, `thiessen` | la distancia hasta la que importa un vecino |
 | MDE, curvas, pendiente | el de la receta (M1, M2, P1 a P3) |
-| Cuencas, acumulación de flujo | hasta cubrir el área aguas arriba |
+| Cuencas, acumulación de flujo, orden de cauces | hasta cubrir el área aguas arriba (`MARGEN_CUENCA` en M2) |
 | `ruta_red`, `isocronas` | hasta cubrir el rodeo más largo razonable |
 
-**La excepción: lo que infiere una propiedad de la CAPA.** `detectar_cota` y `detectar_campo` leen la columna entera. Declara un dominio (`crear_cuadro(predio, margen=...)`), carga con `bbox=` de ese dominio, detecta `campo` y equidistancia UNA vez sobre él y no los repitas sobre capas recortadas. El dominio tiene que contener al `cuadro_recorte`: compruébalo con un `assert`.
+**La excepción: lo que infiere una propiedad de la CAPA.** `detectar_cota` y `detectar_campo` leen la columna entera. Declara un dominio (`crear_cuadro(predio, margen=...)`), carga con `bbox=` de ese dominio, detecta `campo` y equidistancia UNA vez sobre él y no los repitas sobre capas recortadas. `detectar_campo` FALLA si en la ventana falta una sola categoría (un predio sin cauces perennes es lo normal): ahí declara la columna en `CONFIG`. El dominio tiene que contener al `cuadro_recorte`: compruébalo con un `assert`.
 
 **R5. Para contar o medir PIEZAS después de un disolver, `separar_multipartes` primero.** `disolver_por_grupo` deja una fila por clase y todo lo que razona por fila mide el grupo, no la mancha.
 
@@ -140,7 +140,7 @@ import geophis as geo
 
 ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
 SALIDA_BUFFER = Path(r"C:\SIG\proyecto\salidas\CAMINOS_BUFFER.shp")
-NIVELES = [  # el orden es la prioridad
+NIVELES = [  # el orden es la prioridad; metros POR LADO desde el eje (5.0 = 10 m de ancho total)
     ("PRIMARIO", Path(r"C:\SIG\proyecto\datos\camino_prim.shp"), 5.0),
     ("SECUNDARIO", Path(r"C:\SIG\proyecto\datos\camino_sec.shp"), 3.0),
     ("SACA", Path(r"C:\SIG\proyecto\datos\camino_saca.shp"), 1.75),
@@ -162,6 +162,8 @@ for nombre, entrada, dist in NIVELES:
 combinado = geo.recortar(geo.resolver_por_prioridad(capas), predio)
 geo.guardar(combinado, SALIDA_BUFFER)
 ```
+
+**Desde dónde se mide una franja.** `zona_de_influencia` sobre una línea mide POR LADO y desde el trazo, que suele ser el eje. En caminos, el ancho total es el doble del número. En cauces la franja ribereña se mide desde la ORILLA: con 20 m desde el eje, un río de 30 m de ancho deja 5 m de tierra por lado. Si el cauce es ancho, parte de su polígono: `geo.borrar(geo.zona_de_influencia(rio, 20), rio)`. El ancho de la franja es `declarado`: lo dice el programa de manejo o la autoridad (IA2).
 
 ## Receta vectorial: capa, tabla y superficie
 
@@ -287,13 +289,15 @@ CRS_MDE = None  # solo si el archivo no lo trae (.xyz de INEGI): el de sus metad
 RESOLUCION = 10  # SUPUESTO, m: no mas fina que el pixel del MDE ni mas gruesa que ESCALA/1000 (4 celdas por UMM)
 RANGOS = [("0-15", 0, 15), ("15-45", 15, 45), ("45-100", 45, 100), (">100", 100, float("inf"))]
 CLASE_ALTA = ">100"  # cinta de escarpe: exenta del sieve, la UMM va como ancho
+MARGEN_CUENCA = 0  # m; solo si despues va "MDE e hidrologia": hasta cubrir el area aguas arriba
 TOL = 0.01  # el borde es el del predio: el residuo legitimo es reparacion de geometria
 
 # ── 1. CARGAR: EL MDE CON MARGEN, HORN DEJA NaN EL BORDE ───────────────
 predio = geo.cargar(ENTRADA_PREDIO)
 EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
-mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, geo.crear_cuadro(predio, margen=4 * RESOLUCION), crs=CRS_MDE)
+cuadro = geo.crear_cuadro(predio, margen=4 * RESOLUCION + MARGEN_CUENCA)
+mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, cuadro, crs=CRS_MDE)
 
 # ── 2. A UTM Y A LA RESOLUCION DE TRABAJO ──────────────────────────────
 mde, tf = geo.reproyectar_raster(mde, tf, crs, EPSG_UTM, res_destino=RESOLUCION)
@@ -558,7 +562,7 @@ geo.guardar(rangos, SALIDAS / "PENDIENTES.shp")
 
 ## MDE e hidrología
 
-El MDE de pendiente es el de M2, P1 o P2 y se guarda ANTES de nada más (R6). Para cuencas, súbele el margen hasta cubrir el área aguas arriba: con solo el predio queda cortada. La rama hidrológica parte de él y el orden tiene dos trampas silenciosas:
+El MDE de pendiente es el de M2, P1 o P2 y se guarda ANTES de nada más (R6). **Con solo el predio, el agua que entra de fuera no se cuenta:** el área aportadora, el orden y la cuenca salen cortos, sin aviso. En un círculo de 600 m de radio sobre un MDE de INEGI, la mayor área aportadora pasó de 99 ha con 40 m de margen a 153 con 500, 300 con 1 500 y 401 con 2 500. Sube `MARGEN_CUENCA` en M2 (en P1 y P2, súmalo a `margen_salida`) hasta que esa superficie deje de crecer; si no deja, dilo junto a la cifra. La rama hidrológica parte de él y el orden tiene dos trampas silenciosas:
 
 1. **Rellena ANTES de quemar** (R6). Si no vas a quemar, no rellenes: `acondicionar_mde` lo hace solo.
 2. **El `umbral` va en CELDAS y no es portable**: a `h` m/px, `k` celdas son `k·h²/10000` ha. Se declara en superficie y se deriva con `umbral_celdas`.
@@ -596,12 +600,13 @@ micro = geo.microcuencas(flujo, predio, UMBRAL)  # si el predio drena por varios
 micro = geo.calcular_superficie(micro, campo="SUP")  # SUP: el .shp corta a 10 caracteres
 TOL = geo.tolerancia_rasterizacion_ha(geo.longitud_total_m(predio), h)  # derivada, no tecleada
 geo.comprobar_particion([micro], predio, tolerancia_ha=TOL)  # NO recortes antes: empeora el cierre
-geo.guardar(red, SALIDAS / "RED_DRENAJE.shp")
+geo.guardar(geo.recortar(red, predio), SALIDAS / "RED_DRENAJE.shp")  # el margen no se entrega
 geo.guardar_raster(orden, SALIDAS / "ORDEN.tif", tf, predio.crs)
 ```
 
 Qué mirar en la consola:
 
+- `Aviso quemar_cauces: N celda(s) ... por ENCIMA del terreno`: la línea no sigue la vaguada del MDE. Es lo normal al quemar una red 1:50 000 en un MDE medido de 5 m, que ya trae sus cauces: ahí no quemes.
 - `acondicionar_mde: N ha sin dato parcheadas`: si no es 0 y no vienes de quemar, es superficie inventada (R8).
 - `orden_cauces: N celdas numeradas de M en la mascara`: si M es mucho mayor que N, el umbral marca ladera baja.
 - Los sumideros de `acumulacion_flujo` y el desagüe movido de `delimitar_cuenca`: en **Síntoma, causa, arreglo**.
@@ -860,7 +865,7 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `disolver(gdf, campo=None, valor=None)`: todo en una geometría, opcional `campo=valor`. Pierde los demás atributos (`disolver_por_grupo` los conserva). FALLA si la unión sale vacía.
 - `disolver_por_grupo(gdf, campo)`: una geometría por valor de `campo` (p. ej. `gridcode`); las filas con `campo` nulo forman su propio grupo. VER: R5.
 - `separar_multipartes(gdf)`: una fila por pieza, atributos copiados. La inversa de `disolver_por_grupo`. No recalcula áreas. VER: R5.
-- `zona_de_influencia(gdf, distancia)`: buffer en unidades del CRS; copia. FALLA con CRS geográfico salvo con distancia 0.
+- `zona_de_influencia(gdf, distancia)`: buffer en unidades del CRS; copia. TRAMPA: sobre una línea mide POR LADO y desde el eje, no desde la orilla del cauce ni como ancho total. FALLA con CRS geográfico salvo con distancia 0.
 - `borrar(gdf, otro)`: resta lo que pise `otro` (gana `otro`); alinea CRS. Mueve la geometría (R2).
 - `resolver_por_prioridad(capas)`: lista de mayor a menor prioridad → una capa sin encimados; cada una se recorta contra la unión de TODAS las anteriores. Mueve la geometría (R2).
 - `repartir_por_cercania(gdf_a, gdf_b, resolucion=1.0, nombres=("A","B"))` → `(gdf_a, gdf_b, conflicto)`: dos capas sin jerarquía; cada pedazo del solape va al núcleo más cercano (empate → A). Una entidad por capa (`disolver` antes). FALLA si la malla pasa de 20 M píxeles: el tope mide el rectángulo envolvente, sube `resolucion` a 2 o 5.

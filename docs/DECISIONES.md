@@ -290,7 +290,9 @@ La hidrografía que entra como línea de quiebre no puede juzgar la red que sale
 
 La cartografía de trabajo es estatal: la red hidrográfica tiene 384 554 tramos y 133 MB, las curvas 1 GB. Leer solo las entidades que tocan una ventana alrededor del predio bajó la carga de **33.1 s y 763 MB a 7.1 s y 164 MB**. No es un recorte: devuelve entidades enteras, y el recorte sigue haciendo falta.
 
-La regla R4 lo pone antes que cualquier cálculo cuando el resultado es de una zona más chica que la capa. Hizo falta escribirla: la receta de caminos hacía el buffer de toda la red, y las de rodales y clasificación cargaban las capas enteras, justo los patrones de los que la IA copia. El margen de la ventana importa en los buffers: `ejemplos/hidrologia.py` recortaba los cauces al ejido antes del buffer y perdía la franja de los que corren justo fuera del lindero.
+La regla R4 lo pone antes que cualquier cálculo cuando el resultado es de una zona más chica que la capa. Hizo falta escribirla: la receta de caminos hacía el buffer de toda la red, y las de rodales y clasificación cargaban las capas enteras, justo los patrones de los que la IA copia. El margen de la ventana importa en los buffers: `ejemplos/hidrologia.py` recortaba los cauces al ejido antes del buffer y perdía la franja de los que corren justo fuera del lindero. Con las corrientes de una carta 1:50 000 y 30 predios al azar, la diferencia fue de 0.85 % con 500 m de lado y 0.08 % con 3 km; con un cauce perenne a 1 m del lindero, 0 ha contra 1.9 por km.
+
+Ese ejemplo detectaba la columna de condición con `detectar_campo`, que pide ver las dos categorías, y se detenía en cualquier predio sin perennes (en esa carta, 29 de 2 882 tramos lo son). Ahora la columna se declara y una categoría sin cauces se salta.
 
 `recortar` no avisa cuando conserva una parte mínima de la capa: el aviso llegaría con el tiempo ya gastado, no vería un buffer disuelto antes de recortar (queda una sola entidad) y saldría en falso al recortar varios predios de una capa cargada una vez. La cifra mala, medida antes de recortar, ya la avisa `guardar`.
 

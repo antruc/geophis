@@ -195,6 +195,11 @@ def zona_de_influencia(gdf: gpd.GeoDataFrame, distancia: float) -> gpd.GeoDataFr
     La distancia va en las unidades del CRS (metros si es UTM). Falla con un
     CRS geográfico, salvo con distancia 0: un buffer en grados no es una
     distancia. Devuelve una copia; no modifica la capa original.
+
+    Sobre una línea la distancia es POR LADO y desde el trazo, que suele ser el
+    eje: un camino con 5 m da 10 m de ancho total, y la franja de un río ancho
+    sale corta. Para medir desde la orilla, parte del polígono del cauce:
+    `borrar(zona_de_influencia(rio, 20), rio)`.
     """
     if isinstance(distancia, str):
         raise ValueError(f"distancia debe ser un número, no el texto {distancia!r}")

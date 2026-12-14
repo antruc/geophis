@@ -343,6 +343,34 @@ def test_el_ejemplo_de_caminos_no_pierde_la_franja_de_fuera(tmp_path):
     assert list(r.index) == ["PRIMARIO", "SECUNDARIO"]
 
 
+def test_el_ejemplo_de_hidrologia_sin_perennes_y_con_cauce_en_el_lindero(tmp_path):
+    """Un ejido sin perennes es lo normal, y el cauce de fuera deja su franja."""
+    import geopandas as gpd
+    from shapely.geometry import LineString, box
+
+    x, y = 500_000, 2_500_000
+    gpd.GeoDataFrame(
+        {"ID": [1]}, geometry=[box(x, y, x + 100, y + 100)], crs=32613
+    ).to_file(tmp_path / "ejido.shp")
+    gpd.GeoDataFrame(
+        {"condicion": ["INTERMITENTE", "PERENNE"]},
+        geometry=[  # a 1 m por fuera del lindero; y un perenne a 5 km
+            LineString([(x - 1, y - 500), (x - 1, y + 500)]),
+            LineString([(x + 5_000, y), (x + 5_000, y + 100)]),
+        ],
+        crs=32613,
+    ).to_file(tmp_path / "hidrologia.shp")
+    codigo = (RAIZ / "ejemplos" / "hidrologia.py").read_text(encoding="utf-8")
+    for carpeta in ("datos", "salidas"):
+        codigo = codigo.replace(
+            f"C:\\SIG\\proyecto\\{carpeta}\\", f"{tmp_path.as_posix()}/"
+        )
+    exec(compile(codigo, "hidrologia.py", "exec"), {})
+    r = geo.cargar(tmp_path / "HIDRO_BUFFER_CONDICION.shp")
+    assert list(r["CONDICION"]) == ["INTERMITENTE"]
+    assert r.area.sum() == pytest.approx(900, abs=0.1)  # 10 m desde 1 m fuera: 9 x 100
+
+
 @pytest.mark.parametrize("doc", list(DOCS))
 def test_documenta_toda_la_api(doc):
     """Ninguna función de __all__ se queda sin documentar."""

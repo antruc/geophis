@@ -13,8 +13,9 @@ from pathlib import Path
 import geophis as geo
 
 # ── CONFIG ───────────────────────────────────────────────────
-# declarado: ancho de derecho de via por jerarquia, en metros. El orden es la
-# prioridad (mayor a menor).
+# declarado: franja por jerarquia, en metros POR LADO desde el eje: la mitad del
+# ancho total del derecho de via (5.0 = 10 m en total). El orden es la prioridad
+# (mayor a menor).
 ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
 NIVELES = [
     ("PRIMARIO", Path(r"C:\SIG\proyecto\datos\camino_primario.shp"), 5.0),
