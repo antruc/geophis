@@ -735,6 +735,11 @@ def delimitar_cuenca(
     buscas no existe en la máscara. La función lo dice pero no decide: mover el
     desagüe cientos de metros puede ser correcto si el umbral es grueso a
     propósito.
+
+    AVISA si la cuenca toca el borde del ráster: está cortada, y la superficie
+    crecería con un MDE más amplio. Medido en un predio de 600 m de radio: 98 ha
+    con 40 m de margen y 401 con 2400, la primera que ya no lo toca. Puede ser
+    falsa alarma si el propio desagüe está pegado al borde.
     """
     grid, fdir, acumulacion = flujo
     if len(desague) != 1:
@@ -801,6 +806,20 @@ def delimitar_cuenca(
             f"Aviso delimitar_cuenca: el punto NO caía sobre cauce (más de "
             f"{diagonal:.1f} m, una diagonal de celda).\n   Haz: revisa la "
             "coordenada o baja el umbral."
+        )
+    # Una cuenca completa cierra en su parteaguas, dentro del raster. Se mira el
+    # anillo SIGUIENTE al exterior: pysheds nunca mete en la cuenca la fila de
+    # fuera, y sobre ella daba 0 hasta en cuencas cortadas a la cuarta parte.
+    # ponytail: mira el borde del raster, no el del dato; un hueco NaN interior
+    # lo avisa `acondicionar_mde` al parchearlo.
+    interior = mascara[1:-1, 1:-1]
+    en_borde = int((interior & _borde(interior.shape)).sum())
+    if en_borde:
+        print(
+            f"Aviso delimitar_cuenca: la cuenca ({cuenca_ha:.2f} ha) toca el borde "
+            f"del MDE en unos {en_borde * res:,.0f} m: puede entrar agua de fuera y "
+            "la superficie sale corta.\n   Haz: amplía el margen del MDE "
+            "(MARGEN_CUENCA en la receta M2) y vuelve a correr."
         )
     return gdf
 

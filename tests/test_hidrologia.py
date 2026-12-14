@@ -357,6 +357,32 @@ def test_delimitar_cuenca_ajusta_el_punto_al_cauce_y_lo_reporta(valle, capsys):
     assert len(cuenca) == 1  # una fila: la union, no las piezas
 
 
+def test_delimitar_cuenca_avisa_si_toca_el_borde_y_calla_si_esta_completa(
+    tmp_path, capsys
+):
+    """La misma cuenca, entera dentro del MDE y con el MDE recortado por arriba."""
+    n = 120
+    y, x = np.mgrid[0:n, 0:n]
+    valle_en_v = 500 + np.abs(x - 60) + (n - y) * 0.5
+    cresta = np.minimum.reduce([x - 20, 100 - x, y - 20])  # parteaguas a 20 celdas
+    z = np.where(cresta < 0, valle_en_v - 60 + 2 * cresta, valle_en_v)
+    salida = gpd.GeoDataFrame(geometry=[box(500_550, 1_999_000, 500_650, 1_999_100)])
+    salida = salida.set_crs(UTM)
+
+    def cuenca(mde, norte):
+        ruta = tmp_path / "c.tif"
+        geo.guardar_raster(mde, ruta, Affine(10, 0, 500_000, 0, -10, norte), UTM)
+        capsys.readouterr()
+        flujo = geo.acumulacion_flujo(*geo.acondicionar_mde(ruta))
+        area = geo.delimitar_cuenca(flujo, salida, umbral=50).area.sum()
+        return area, "toca el borde del MDE" in capsys.readouterr().out
+
+    entera, avisa_entera = cuenca(z, 2_000_000)
+    cortada, avisa_cortada = cuenca(z[50:], 1_999_500)  # sin la cabecera
+    assert not avisa_entera and avisa_cortada
+    assert cortada < 0.8 * entera
+
+
 def test_delimitar_cuenca_sobre_el_cauce_no_avisa(valle, capsys):
     flujo = valle
     grid, fdir, acc = flujo

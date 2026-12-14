@@ -272,6 +272,10 @@ Las cotas salen del MDE base, sin quemar, y la máscara de cauce es la misma del
 
 Un cauce es una celda que drena más de `k` celdas. A 5 m de píxel eso es dieciséis veces más celdas que a 20 m, así que el mismo umbral da muchos más cauces. Se declara la superficie aportadora (ha) y la librería la convierte. La comparación es estricta, así que la celda que drena exactamente esa superficie queda fuera (0.2 %): se deja así y se escribe, en vez de esconder un "−1".
 
+### Una cuenca que toca el borde está cortada
+
+La cuenca completa cierra en su parteaguas, dentro del ráster. Si llega al borde, puede venir más agua de fuera. Medido en un círculo de 600 m de radio sobre un MDE de INEGI: 98 ha con 40 m de margen (1 056 m de contacto), 151 con 500, 299 con 1 500 y 401 con 2 400, la primera sin contacto. `delimitar_cuenca` avisa con esa señal, que no necesita umbral ni repetir la corrida para comparar. No amplía el margen sola: tendría que releer el MDE, y la hoja puede acabarse antes.
+
 ### La cuenca de un punto se ajusta al cauce
 
 Un desagüe casi nunca cae exactamente sobre una celda de cauce, y a una celda de distancia la cuenca que sale es de unas pocas hectáreas, perfectamente formada y sin aviso. Por eso el punto se ajusta al cauce más cercano y se reporta cuánto se movió. Cuando el desagüe es una zona (el predio), un predio que drena por dos sitios devuelve la cuenca mayor: en un predio real, 737.82 ha de 1 765.15.
