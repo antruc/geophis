@@ -55,6 +55,13 @@ _ERRORES_ES = {
         "'{ruta}' no es un formato que se pueda leer, o el archivo está dañado "
         "o incompleto (un .shp necesita su .shx y su .dbf al lado)",
     ),
+    "Ungridded dataset": (
+        ValueError,
+        "'{ruta}' no es una malla: los puntos no están a paso fijo, fila por fila. "
+        "Es una nube de puntos suelta, y geophis no la convierte en MDE.\n"
+        "   Haz: genera antes el ráster de terreno en tu SIG, o usa el .xyz en "
+        "malla del proveedor",
+    ),
     "Permission denied": (PermissionError, _SIN_PERMISO),
     "Attempt to write non-": (
         ValueError,

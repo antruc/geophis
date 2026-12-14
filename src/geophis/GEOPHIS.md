@@ -86,7 +86,28 @@ Con varias llamadas a `derivar_parametros` sobre el mismo predio (otro método, 
 
 **R3. El CRS se alinea solo en cuatro funciones, y siempre moviendo el SEGUNDO argumento.** `recortar`, `intersecar`, `borrar` y `union_espacial` reproyectan la máscara al CRS de la capa; no pongas `reproyectar` antes. `fusionar` NO alinea (falla). `quemar_cauces` recibe `transform` y no CRS: reproyecta tú los cauces. Nunca pases `capa.crs.to_epsg()` como destino (da `None` sin código EPSG): pasa `capa.crs`. Las funciones que miden en metros sin decirlo (`superficie_total_ha`, `ancho_banda`, `cercano`, `interpolar_mde`...) fallan con CRS en grados o pies.
 
-**R4. `bbox=` es seguro para lo que trabaja geometría por geometría, no para lo que infiere una propiedad de la CAPA.** Declara un dominio (`crear_cuadro(predio, margen=...)`), carga con `bbox=` de ese dominio, detecta `campo` y equidistancia UNA vez sobre él (`detectar_cota`, `detectar_campo` leen la columna entera) y no los repitas sobre capas recortadas. El dominio tiene que contener al `cuadro_recorte`: compruébalo con un `assert`.
+**R4. Primero la ventana, luego el recorte, al final el cálculo.** La cartografía suele ser estatal y el predio, chico. Reproyectar, disolver, hacer buffer o medir la capa entera para quedarse con un trozo tarda, agota la memoria y da cifras de la región, no del predio. Toda capa que no sea el predio se lee con `bbox=` y se recorta antes de cualquier otro paso:
+
+```python
+cauces = geo.cargar(ENTRADA_CAUCES, bbox=predio)  # lee SOLO lo que toca la ventana; no recorta
+cauces = geo.recortar(geo.reproyectar(cauces, EPSG_UTM, "cauces"), predio)
+cauces = geo.calcular_longitud(cauces, campo="LONG_M")  # R2: los tramos ya estan cortados en el lindero
+```
+
+En ráster, `recortar_raster(ruta, zona)` o `mosaico(rutas, zona)`, no `cargar_raster` del archivo entero. Una columna de longitud o área que ya venga en la capa es de la entidad ENTERA: no se suma, se recalcula.
+
+La ventana no siempre es el predio. Si el cálculo depende de lo que hay fuera, lleva margen (`crear_cuadro(predio, margen=...)`) y el recorte al predio va al final:
+
+| Cálculo | Margen de la ventana |
+|---|---|
+| Longitud, superficie o conteo dentro del predio | ninguno |
+| `zona_de_influencia` | la distancia del buffer: una línea de fuera mete su franja |
+| `cercano`, `repartir_por_cercania`, `thiessen` | la distancia hasta la que importa un vecino |
+| MDE, curvas, pendiente | el de la receta (M1, M2, P1 a P3) |
+| Cuencas, acumulación de flujo | hasta cubrir el área aguas arriba |
+| `ruta_red`, `isocronas` | hasta cubrir el rodeo más largo razonable |
+
+**La excepción: lo que infiere una propiedad de la CAPA.** `detectar_cota` y `detectar_campo` leen la columna entera. Declara un dominio (`crear_cuadro(predio, margen=...)`), carga con `bbox=` de ese dominio, detecta `campo` y equidistancia UNA vez sobre él y no los repitas sobre capas recortadas. El dominio tiene que contener al `cuadro_recorte`: compruébalo con un `assert`.
 
 **R5. Para contar o medir PIEZAS después de un disolver, `separar_multipartes` primero.** `disolver_por_grupo` deja una fila por clase y todo lo que razona por fila mide el grupo, no la mancha.
 
@@ -117,6 +138,7 @@ from pathlib import Path
 
 import geophis as geo
 
+ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
 SALIDA_BUFFER = Path(r"C:\SIG\proyecto\salidas\CAMINOS_BUFFER.shp")
 NIVELES = [  # el orden es la prioridad
     ("PRIMARIO", Path(r"C:\SIG\proyecto\datos\camino_prim.shp"), 5.0),
@@ -124,20 +146,26 @@ NIVELES = [  # el orden es la prioridad
     ("SACA", Path(r"C:\SIG\proyecto\datos\camino_saca.shp"), 1.75),
 ]
 
-EPSG_UTM = geo.detectar_utm(geo.cargar(NIVELES[0][1]))  # el CRS que pida la entrega manda: si pide otro, declararlo aqui
+predio = geo.cargar(ENTRADA_PREDIO)
+EPSG_UTM = geo.detectar_utm(predio)  # el CRS que pida la entrega manda: si pide otro, declararlo aqui
+predio = geo.reproyectar(predio, EPSG_UTM, "predio")
+ventana = geo.crear_cuadro(predio, margen=max(dist for _, _, dist in NIVELES))  # R4: el buffer mas ancho
 capas = []
 for nombre, entrada, dist in NIVELES:
-    gdf = geo.reproyectar(geo.cargar(entrada), EPSG_UTM, nombre)
+    gdf = geo.reproyectar(geo.cargar(entrada, bbox=ventana), EPSG_UTM, nombre)
+    gdf = geo.recortar(gdf, ventana)  # ANTES de disolver
+    if len(gdf) == 0:
+        continue  # sin caminos de ese nivel: `cargar` ya lo aviso
     gdf = geo.disolver(gdf, campo="camino", valor=nombre)
     capas.append(geo.zona_de_influencia(gdf, dist))
 
-combinado = geo.resolver_por_prioridad(capas)
+combinado = geo.recortar(geo.resolver_por_prioridad(capas), predio)
 geo.guardar(combinado, SALIDA_BUFFER)
 ```
 
 ## Receta vectorial: capa, tabla y superficie
 
-El patrón de casi todo trabajo vectorial: revisar la capa de fuera, alinearla, recortarla, unirle su tabla, medir al final y comprobar la salida antes de guardar.
+El patrón de casi todo trabajo vectorial: leer solo la ventana del predio (R4), revisar la capa de fuera, alinearla, recortarla, unirle su tabla, medir al final y comprobar la salida antes de guardar.
 
 ```python
 """Superficie por rodal con los datos del inventario, que vienen en tabla aparte."""
@@ -159,7 +187,7 @@ TOL = 0.01  # los rodales parten el predio: el residuo legitimo es reparacion de
 predio = geo.cargar(ENTRADA_PREDIO)
 EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
-rodales = geo.cargar(ENTRADA_RODALES)
+rodales = geo.cargar(ENTRADA_RODALES, bbox=predio)  # R4: solo lo que toca el predio
 geo.describir(rodales)  # imprime CRS, vacias, invalidas
 rodales = geo.reparar_geometrias(geo.reproyectar(rodales, EPSG_UTM, "rodales"))
 
@@ -193,7 +221,7 @@ Si la capa no parte el predio (puntos, líneas, polígonos sueltos), `comprobar_
 
 Antes de empezar:
 
-- **De terreno, no de superficie.** Un modelo de superficie trae copas y techos: curvas y pendiente salen de la vegetación, sin aviso. Se pregunta (IA2) si no consta.
+- **De terreno, no de superficie.** Un modelo de superficie trae copas y techos: curvas y pendiente salen de la vegetación, sin aviso. En los archivos de INEGI, el final del nombre lo dice: `_mt` es terreno y `_ms`, superficie. Se pregunta (IA2) si no consta.
 - **De dónde salió.** Un MDE oficial puede estar interpolado de curvas. Hereda sus defectos (mesetas, llanos sin detalle) y sus curvas no añaden nada a la carta.
 - **`RESOLUCION` es declarada**, porque no hay carta de la que derivarla. Nunca más fina que el píxel del MDE: remuestrear a menos no da detalle.
 
@@ -536,7 +564,8 @@ El MDE de pendiente es el de M2, P1 o P2 y se guarda ANTES de nada más (R6). Pa
 2. **El `umbral` va en CELDAS y no es portable**: a `h` m/px, `k` celdas son `k·h²/10000` ha. Se declara en superficie y se deriva con `umbral_celdas`.
 
 ```python
-# mde, tf, predio y SALIDAS: los de M2 o P1 (o P2 con el MDE del TIN); cauces, solo si se quema
+# mde, tf, predio y SALIDAS: los de M2 o P1 (o P2 con el MDE del TIN); cauces, solo si se quema,
+# leidos con bbox= y recortados al cuadro del MDE (R4)
 
 # ── CONFIG (además de la de M2, P1 o P2) ───────────────────────────────
 AREA_APORTADORA_HA = 1.25  # declarado: lo que hace que una vaguada sea cauce
@@ -607,14 +636,14 @@ EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
 capas = []
 for clase, entrada in SUPERIORES:
-    gdf = geo.recortar(geo.reproyectar(geo.cargar(entrada), EPSG_UTM, clase), predio)
+    gdf = geo.recortar(geo.reproyectar(geo.cargar(entrada, bbox=predio), EPSG_UTM, clase), predio)  # R4
     capas.append(geo.disolver(gdf, campo="CLASS_SUP", valor=clase))
 
 # ── 2. PRIMERO RESTA: LO QUE SE LLEVAN LAS SUPERIORES ──────────────────
 superiores = geo.disolver(geo.fusionar(capas))
-produccion = geo.recortar(geo.reproyectar(geo.cargar(ENTRADA_PRODUCCION), EPSG_UTM, "produccion"), predio)
+produccion = geo.recortar(geo.reproyectar(geo.cargar(ENTRADA_PRODUCCION, bbox=predio), EPSG_UTM, "produccion"), predio)
 produccion = geo.disolver(geo.borrar(produccion, superiores), campo="CLASS_SUP", valor="PRODUCCION")
-restauracion = geo.recortar(geo.reproyectar(geo.cargar(ENTRADA_RESTAURACION), EPSG_UTM, "restauracion"), predio)
+restauracion = geo.recortar(geo.reproyectar(geo.cargar(ENTRADA_RESTAURACION, bbox=predio), EPSG_UTM, "restauracion"), predio)
 restauracion = geo.disolver(geo.borrar(restauracion, superiores), campo="CLASS_SUP", valor="RESTAURACION")
 
 # ── 3. LUEGO REPARTE: EL SOLAPE VA AL NUCLEO MAS CERCANO ───────────────
@@ -740,6 +769,7 @@ Cada fila es un fallo que ya pasó. La columna del medio es lo que de verdad lo 
 | el rango >100 % se dispara | rizo del spline: `h` cerca de λ/4 | mide `amplitud_rizo` y vuelve a derivar (P1, paso 4) |
 | mucha superficie "SIN ORIENTACION", el rango más bajo inflado, o `Aviso interpolar_mde: ... son planos exactos a la cota de una curva` | mesetas falsas a cota de curva: TIN (triángulos con sus tres vértices en una curva; los `quiebres` solo las quitan en vaguadas) o spline (todos los `vecinos` en una curva: muestreo mucho más fino que la separación, o pocos `vecinos`). Salen a 0 % y sin orientación, iguales a un llano | TIN: rangos bajos y exposición de un MDE spline (P3). Spline: acerca `intervalo_muestreo` a la separación o sube `vecinos` (`derivar_parametros` da los dos). `planos_de_curva` da la máscara |
 | las curvas salen rotas, dentadas o con muchos anillos de pocos metros | ruido de un MDE fino | `suavizar_raster` antes de trazar (M1) |
+| el script tarda mucho o se queda sin memoria con un predio chico; una longitud o superficie sale enorme | se procesó la capa regional entera, o se sumó una columna de medida que ya traía | `cargar(..., bbox=)` y `recortar` antes de disolver, hacer buffer o medir, y recalcular la medida (R4) |
 | dos curvas de distinta cota se cruzan | `simplificar` con tolerancia grande: no mira a la vecina | baja la tolerancia, o sube `RESOLUCION` en vez de simplificar (M1) |
 | `detectar_cota` avisa de una cota fuera de escalera | curva mal capturada: hace un pico falso | si cae dentro del cuadro de recorte, quítala (`seleccionar_por_atributo`) o corrígela |
 | `Aviso interpolar_mde: N ha del MDE sin dato de origen` | el extent de salida se sale de la envolvente de las curvas: el interpolador no extrapola, sale NaN y aguas abajo es hueco (pendiente NaN, código -1 al reclasificar) | en este orden: 1) sube `margen_borde_celdas` en `cuadros_mde` y recorta del archivo COMPLETO (recortar dos veces no devuelve lo que el primer recorte tiró); 2) comprueba que las curvas de verdad rebasan `cuadro_salida`, si la cartografía se acaba en el lindero hace falta otra fuente; 3) si no la hay, encoge `cuadro_salida`: mejor entregar menos superficie que inventarla (R8) |
@@ -774,7 +804,7 @@ Todo FALLA sale en español y con la función delante: `ValueError` para datos y
 | .osm, .pbf | `cargar(ruta, capa="lines")` | |
 | .gdb (carpeta de File Geodatabase) | `cargar` | Multicapa: `capa=` |
 | .csv, .xlsx con columnas X/Y | `cargar_puntos(ruta, x=, y=, epsg=)`; en `convertir`, `x=, y=, crs=` | `cargar` no: un CSV no trae geometría ni CRS (FALLA y remite aquí). .xls no: guárdalo como .xlsx |
-| .tif, .asc, .img, .xyz en malla (ráster) | `cargar_raster`, `cargar_bandas` | Cualquier ráster que abra rasterio. Un .xyz no trae CRS: `crs=` en `cargar_raster` o `recortar_raster` |
+| .tif, .asc, .img, .xyz en malla (ráster) | `cargar_raster`, `cargar_bandas` | Cualquier ráster que abra rasterio. Un .xyz no trae CRS: `crs=` en `cargar_raster` o `recortar_raster`; el de INEGI está en sus metadatos. Tiene que ser una malla a paso fijo: una nube de puntos suelta FALLA. `cargar` y `convertir` no leen rásters: FALLAN y remiten aquí |
 
 Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .kml, .kmz y .dxf (DXF solo guarda `Layer` y la geometría: las demás columnas se descartan y AVISA; `z="cota"` pasa la cota a la elevación). .csv y .xlsx guardan la tabla: los puntos con sus coordenadas, las líneas y polígonos solo con atributos. Otra extensión FALLA antes de escribir.
 

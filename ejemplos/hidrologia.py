@@ -23,16 +23,18 @@ CAMPO_AREA = "SUP"  # el SHP recorta los nombres de campo a 10 caracteres
 SALIDA_CONDICION = Path(r"C:\SIG\proyecto\salidas\HIDRO_BUFFER_CONDICION.shp")
 SALIDA_DISUELTO = Path(r"C:\SIG\proyecto\salidas\HIDRO_BUFFER_DISUELTO.shp")
 
-# ── 1. CARGAR (la hidrología, solo lo que toca el ejido) ───
+# ── 1. CARGAR (la hidrología, solo la ventana del ejido) ───
 # `bbox` lee por el índice espacial del archivo: la hidrografía estatal entera
 # son cientos de miles de tramos y cientos de MB, y para recortar hay que haber
 # cargado. GDAL alinea el CRS de la ventana. Devuelve entidades ENTERAS, así
-# que el recorte al ejido sigue haciendo falta.
+# que el recorte sigue haciendo falta. La ventana lleva el margen de la franja
+# más ancha: un cauce justo fuera del lindero mete la suya en el ejido.
 ejido = geo.cargar(ENTRADA_EJIDO)
 # el CRS que pida la entrega manda: si pide otro, declararlo aqui
 EPSG_UTM = geo.detectar_utm(ejido)
 ejido = geo.reproyectar(ejido, EPSG_UTM, "ejido")
-hidro = geo.cargar(ENTRADA_HIDRO, bbox=ejido)
+ventana = geo.crear_cuadro(ejido, margen=max(BUFFER_PERENNE, BUFFER_INTERMITENTE))
+hidro = geo.cargar(ENTRADA_HIDRO, bbox=ventana)
 # el vocabulario es legal y no cambia; el nombre de la columna sí, con cada
 # entrega. Se detecta una vez, sobre la ventana del ejido.
 condicion = geo.detectar_campo(hidro, {"PERENNE", "INTERMITENTE"})
@@ -40,9 +42,9 @@ condicion = geo.detectar_campo(hidro, {"PERENNE", "INTERMITENTE"})
 # ── 2. REPROYECTAR A UTM ───────────────────────────────────
 hidro = geo.reproyectar(hidro, EPSG_UTM, "hidro")
 
-# ── 3. RECORTAR AL EJIDO ───────────────────────────────────
-hidro = geo.recortar(hidro, ejido)
-print(f"Hidrología en el ejido: {len(hidro)} entidades")
+# ── 3. RECORTAR A LA VENTANA, ANTES DE DISOLVER ────────────
+hidro = geo.recortar(hidro, ventana)
+print(f"Hidrología en el ejido y su margen: {len(hidro)} entidades")
 print(
     hidro[condicion].value_counts().to_string()
 )  # lo que no es PERENNE/INTERMITENTE no lleva franja

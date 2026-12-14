@@ -33,13 +33,14 @@ Para automatizar el trabajo forestal y territorial que termina en un entregable:
 **Qué cubre:**
 
 - **Vector y tabla:** cargar, guardar y convertir entre shp, gpkg, geojson, gpx, kml, kmz, CSV y Excel (`convertir("puntos.xlsx", "puntos.kmz", x="X", y="Y", crs=32613)` en una línea); recortar, disolver, zona de influencia, superficies, uniones y edición de campos
-- **Ráster y terreno:** curvas de nivel y pendiente desde un MDE (LiDAR, dron u oficial), clases por rangos sin moteado, índices de vegetación y rutas sobre el terreno o una red de caminos. Si solo tienes una carta de curvas, también interpola el MDE
+- **Ráster y terreno:** curvas de nivel y pendiente desde un MDE (LiDAR, dron u oficial; .tif o el .xyz en malla de INEGI), clases por rangos sin moteado, índices de vegetación y rutas sobre el terreno o una red de caminos. Si solo tienes una carta de curvas, también interpola el MDE
 - **Hidrología:** flujo, red de drenaje, orden de cauces, cuencas y microcuencas
 - **Sentinel-2:** la imagen más limpia de una temporada sobre el predio, sin cuenta ni token, con la cita obligatoria y una lámina PNG de revisión
 - **Recetas completas** en [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md): del MDE a las curvas de nivel, a las hectáreas por clase de pendiente o a las cuencas, con todo lo que se decide en un bloque `CONFIG`
 
 **Lo que te ahorra frente a un script con geopandas y rasterio a secas,** donde estos errores pasan sin avisar:
 
+- Cartografía estatal para un predio chico: `cargar(..., bbox=predio)` y `recortar_raster` leen solo la ventana del predio, sin cargar el archivo entero
 - Capas en CRS distintos: `recortar`, `intersecar`, `borrar` y `union_espacial` reproyectan la segunda capa solas
 - Superficie vieja: si recortas después de calcular las hectáreas, `guardar` avisa que la columna ya no corresponde
 - Huecos o doble conteo: `comprobar_particion` dice en hectáreas cuánto falta o sobra para que las clases sumen el predio

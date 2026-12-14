@@ -290,6 +290,8 @@ La hidrografía que entra como línea de quiebre no puede juzgar la red que sale
 
 La cartografía de trabajo es estatal: la red hidrográfica tiene 384 554 tramos y 133 MB, las curvas 1 GB. Leer solo las entidades que tocan una ventana alrededor del predio bajó la carga de **33.1 s y 763 MB a 7.1 s y 164 MB**. No es un recorte: devuelve entidades enteras, y el recorte sigue haciendo falta.
 
+La regla R4 lo pone antes que cualquier cálculo, y una prueba (`test_las_recetas_leen_solo_la_ventana`) revisa que ninguna receta ni ejemplo cargue una capa ajena al predio sin `bbox=`. Hizo falta: la receta de caminos hacía el buffer de toda la red, y las de rodales y clasificación cargaban las capas enteras, justo los patrones de los que la IA copia. El margen de la ventana importa en los buffers: `ejemplos/hidrologia.py` recortaba los cauces al ejido antes del buffer y perdía la franja de los que corren justo fuera del lindero.
+
 ### Pero no para lo que infiere una propiedad de la capa
 
 `detectar_cota` decide la equidistancia por la forma de la columna completa. Con una ventana grande entró una sola curva mala (3 302 m entre curvas de 1 180) y bastó para que una detección por regularidad eligiera una columna de identificadores con equidistancia 1 m. Ampliar la ventana movía la equidistancia, y de ella cuelga todo lo demás. La regla: declarar un dominio estable, cargar con esa ventana y detectar una sola vez sobre él. Por eso también `detectar_cota` prefiere el paso más grueso que cumple la regularidad.

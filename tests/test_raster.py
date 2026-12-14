@@ -225,6 +225,21 @@ def test_raster_de_sur_a_norte_y_sin_crs_se_lee_bien(tmp_path):
         geo.cargar_raster(tif, crs=6368)
 
 
+def test_xyz_que_no_va_se_explica_en_espanol(tmp_path):
+    nube = tmp_path / "nube.xyz"
+    azar = np.random.default_rng(0).random((200, 3)) * 100
+    nube.write_text("\n".join(" ".join(f"{v:.2f}" for v in p) for p in azar))
+    with pytest.raises(ValueError, match="nube de puntos suelta"):
+        geo.cargar_raster(nube, crs=32613)
+    with pytest.raises(ValueError, match="nube de puntos suelta"):
+        geo.recortar_raster(nube, _gdf_box(0, 0, 50, 50), crs=32613)
+    for lector in (geo.cargar, geo.leer_cabecera, geo.listar_capas):
+        with pytest.raises(ValueError, match=r"(?s)es un ráster.*recortar_raster.*crs="):
+            lector(nube)
+    with pytest.raises(ValueError, match="es un ráster"):
+        geo.convertir(nube, tmp_path / "x.shp")
+
+
 def test_mosaico_con_una_fuente_de_sur_a_norte(tmp_path):
     ruta = tmp_path / "sur.tif"
     fila = np.arange(10.0)[:, None] + 0.5

@@ -59,6 +59,9 @@ _EXT_VECTOR = {
     ".tab",
 }
 
+# Lo que se abre con `cargar_raster` y no con `cargar`.
+_EXT_RASTER = {".tif", ".tiff", ".xyz", ".asc", ".img"}
+
 # Esquema fijo del driver DXF de GDAL: otra columna no se puede escribir.
 _CAMPOS_DXF = {"Layer", "PaperSpace", "SubClasses", "Linetype", "EntityHandle", "Text"}
 
@@ -163,6 +166,17 @@ def _traducir_avisos() -> Iterator[None]:
                 warnings.warn(a.message, a.category)
 
 
+def _exigir_vectorial(ruta: str | PathLike[str]) -> None:
+    """Un ráster pasado a un lector vectorial: decirlo, y no "archivo dañado"."""
+    ext = os.path.splitext(str(ruta))[1].lower()
+    if ext in _EXT_RASTER:
+        raise ValueError(
+            f"'{ruta}' es un ráster ({ext}), no una capa vectorial.\n"
+            "   Haz: recortar_raster(ruta, predio), o cargar_raster(ruta) si lo quieres "
+            "entero" + ("; un .xyz necesita además crs=" if ext == ".xyz" else "")
+        )
+
+
 def cargar(
     ruta: str | PathLike[str],
     capa: str | None = None,
@@ -218,6 +232,7 @@ def cargar(
     GeoDataFrame
     """
     _exigir_archivo(ruta, carpeta_ok=True)
+    _exigir_vectorial(ruta)
     if crs is not None:
         _exigir_destino(crs, "crs")
     if capa is not None:
@@ -1912,6 +1927,7 @@ def listar_capas(ruta: str | PathLike[str]) -> list[str]:
     hermanas vacias.
     """
     _exigir_archivo(ruta, carpeta_ok=True)
+    _exigir_vectorial(ruta)
     with _traducir_avisos(), _traducir_errores(ruta):
         info = gpd.list_layers(ruta)
     nombres = [str(n) for n in info["name"]]
@@ -1965,6 +1981,7 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
       pasa. Mirar la columna contigua si llega a confundir.
     """
     _exigir_archivo(ruta, carpeta_ok=True)
+    _exigir_vectorial(ruta)
     ext = os.path.splitext(str(ruta))[1].lower()
     if ext in _EXT_TABLA | {".xls"}:
         return _cabecera_tabla(ruta)

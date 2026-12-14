@@ -312,6 +312,63 @@ def test_las_recetas_desde_un_mde_corren_tal_cual(tmp_path, origen, grados):
     assert geo.cargar(salidas / "CURVAS.dxf", crs=32613).has_z.all()
 
 
+def test_las_recetas_leen_solo_la_ventana():
+    """R4: solo el predio se carga entero; toda otra capa va con `bbox=`.
+
+    De las recetas salen los scripts: una que cargue la capa estatal sin ventana
+    ensena a procesar la region para entregar un predio.
+    """
+    bloques = re.findall(r"```python\n(.*?)```", _ruta("geophis.md").read_text("utf-8"), re.S)
+    fuentes = [(f"GEOPHIS.md bloque {i}", b) for i, b in enumerate(bloques)]
+    fuentes += [(p.name, p.read_text("utf-8")) for p in (RAIZ / "ejemplos").glob("*.py")]
+    malas, vistas = [], 0
+    for donde, codigo in fuentes:
+        for nodo in ast.walk(ast.parse(codigo)):
+            if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)):
+                continue
+            texto = ast.unparse(nodo)
+            if nodo.func.attr == "cargar":
+                vistas += 1
+                entero = ast.unparse(nodo.args[0]) in ("ENTRADA_PREDIO", "ENTRADA_EJIDO")
+                if not entero and "bbox" not in {k.arg for k in nodo.keywords}:
+                    malas.append(f"{donde}: {texto}")
+            elif nodo.func.attr == "cargar_raster":
+                malas.append(f"{donde}: {texto} (va con recortar_raster)")
+    assert vistas > 15  # que el filtro siga viendo las cargas
+    assert not malas, "cargas sin ventana:\n" + "\n".join(malas)
+
+
+def test_el_ejemplo_de_caminos_no_pierde_la_franja_de_fuera(tmp_path):
+    """Recortar antes del buffer, pero con margen: el camino de fuera cuenta."""
+    import geopandas as gpd
+    from shapely.geometry import LineString, box
+
+    x, y = 500_000, 2_500_000
+    gpd.GeoDataFrame(
+        {"ID": [1]}, geometry=[box(x, y, x + 100, y + 100)], crs=32613
+    ).to_file(tmp_path / "predio.shp")
+    caminos = {  # a 2 m por fuera del lindero; cruza el predio; a 9 km
+        "primario": LineString([(x - 2, y - 50_000), (x - 2, y + 50_000)]),
+        "secundario": LineString([(x + 50, y - 50), (x + 50, y + 150)]),
+        "saca": LineString([(x + 9_000, y), (x + 9_100, y)]),
+    }
+    for nombre, linea in caminos.items():
+        gpd.GeoDataFrame({"ID": [1]}, geometry=[linea], crs=32613).to_file(
+            tmp_path / f"camino_{nombre}.shp"
+        )
+    codigo = (RAIZ / "ejemplos" / "caminos.py").read_text(encoding="utf-8")
+    for carpeta in ("datos", "salidas"):
+        codigo = codigo.replace(
+            f"C:\\SIG\\proyecto\\{carpeta}\\", f"{tmp_path.as_posix()}/"
+        )
+    exec(compile(codigo, "caminos.py", "exec"), {})
+    r = geo.cargar(tmp_path / "CAMINOS_BUFFER_COMBINADO.shp").set_index("camino")
+    # primario: franja de 5 m desde 2 m fuera = 3 m dentro, por 100 m de lindero
+    assert r.geometry["PRIMARIO"].area == pytest.approx(300, abs=0.1)
+    assert r.geometry["SECUNDARIO"].area == pytest.approx(600, abs=0.1)
+    assert list(r.index) == ["PRIMARIO", "SECUNDARIO"]
+
+
 @pytest.mark.parametrize("doc", list(DOCS))
 def test_documenta_toda_la_api(doc):
     """Ninguna función de __all__ se queda sin documentar."""
