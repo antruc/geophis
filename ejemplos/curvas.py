@@ -20,7 +20,9 @@ SALIDA_CURVAS = Path(r"C:\SIG\proyecto\salidas\CURVAS.shp")
 SALIDA_CAD = Path(r"C:\SIG\proyecto\salidas\CURVAS.dxf")
 
 EQUIDISTANCIA = 5  # SUPUESTO, unidades de z. Mínimo: 3.3 x el RMSE vertical del MDE
+CRS_MDE = None  # solo si el archivo no lo trae (.xyz de INEGI): el de sus metadatos
 RESOLUCION = 5  # SUPUESTO, m. Nunca más fina que el píxel del MDE: no da detalle
+SUAVIZADO = 5  # SUPUESTO, m: un píxel del MDE. Quita anillos y dientes de ruido
 
 # ── 1. CARGAR EL PREDIO ────────────────────────────────────
 predio = geo.cargar(ENTRADA_PREDIO)
@@ -30,16 +32,17 @@ predio = geo.reproyectar(predio, EPSG_UTM, "predio")
 
 # ── 2. LEER EL MDE ALREDEDOR DEL PREDIO ────────────────────
 # con margen: las curvas se trazan entre centros de celda, y sin él se quedan
-# cortas antes del lindero.
-cuadro = geo.crear_cuadro(predio, margen=4 * RESOLUCION)
-mde, transform, crs, _ = geo.recortar_raster(ENTRADA_MDE, cuadro)
+# cortas antes del lindero. El filtro mira hasta 4 veces SUAVIZADO.
+cuadro = geo.crear_cuadro(predio, margen=4 * (RESOLUCION + SUAVIZADO))
+mde, transform, crs, _ = geo.recortar_raster(ENTRADA_MDE, cuadro, crs=CRS_MDE)
 
-# ── 3. LLEVARLO A UTM Y A LA RESOLUCIÓN DE TRABAJO ─────────
-# al engrosar, promedia: quita el ruido que llena un MDE fino de curvas rotas
-# y anillos de pocos metros.
+# ── 3. LLEVARLO A UTM Y QUITARLE EL RUIDO ──────────────────
+# sin el filtro, un MDE medido sale lleno de curvas rotas y anillos de pocos
+# metros. Solo para trazar curvas: para pendiente se usa el MDE sin suavizar.
 mde, transform = geo.reproyectar_raster(
     mde, transform, crs, EPSG_UTM, res_destino=RESOLUCION
 )
+mde = geo.suavizar_raster(mde, transform, SUAVIZADO)
 
 # ── 4. TRAZAR Y RECORTAR ───────────────────────────────────
 curvas = geo.curvas_de_nivel(mde, transform, EPSG_UTM, EQUIDISTANCIA)

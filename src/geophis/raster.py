@@ -46,6 +46,7 @@ import geopandas as gpd
 from scipy.ndimage import (
     binary_dilation,  # engorda una máscara booleana un píxel
     distance_transform_edt,  # distancia al píxel válido más cercano
+    gaussian_filter,  # promedio ponderado de las vecinas (suavizar_raster)
     correlate,  # aplica un kernel 3x3 tal cual (para el algoritmo de Horn)
     minimum as _minimo_zonal,  # min por etiqueta (estadisticas_zonales)
     maximum as _maximo_zonal,
@@ -122,18 +123,49 @@ def _abrir_raster(ruta: str | PathLike[str]) -> Any:
         return rasterio.open(ruta)
 
 
-def cargar_raster(ruta: str | PathLike[str]) -> tuple[FloatArray, Affine, CRS, float]:
+def _norte_arriba(arr: FloatArray, tf: Affine) -> tuple[FloatArray, Affine]:
+    """Voltea un ráster guardado de sur a norte (los .xyz de INEGI).
+
+    En los lectores y no en cada función: la orientación, el
+    sombreado y remuestreo dan por hecho que la fila 0 es el norte, y al revés
+    cambian norte por sur sin avisar.
+    """
+    if tf.e <= 0 or tf.b != 0 or tf.d != 0:
+        return arr, tf
+    filas = arr.shape[-2]
+    return arr[..., ::-1, :], Affine(tf.a, 0, tf.c, 0, -tf.e, tf.f + tf.e * filas)
+
+
+def _crs_declarado(src: Any, crs: Any) -> Any:
+    """El CRS del archivo o, si no lo trae, el que se pasó en `crs=`."""
+    if crs is None:
+        return src.crs
+    dado = CRS.from_user_input(crs)
+    if src.crs is not None and src.crs != dado:
+        raise ValueError(
+            f"el ráster ya trae CRS ({src.crs}) y crs= dice {dado}: crs= asigna, no "
+            "reproyecta.\n   Haz: quita crs=, y usa reproyectar_raster para cambiarlo"
+        )
+    return dado
+
+
+def cargar_raster(
+    ruta: str | PathLike[str], crs: Any = None
+) -> tuple[FloatArray, Affine, CRS, float]:
     """Abre un raster de una banda.
 
     El nodata declarado en el archivo (p. ej. -9999) se convierte a NaN, que es
     como el resto del módulo marca el NoData (rellenar_nodata, remuestrear...).
     Aplica `scale`/`offset` del archivo si los declara (ver `_a_valor`).
-    Devuelve (array 2D float, transform, crs, resolucion_m).
+    Devuelve (array 2D float, transform, crs, resolucion_m), siempre con el
+    norte arriba aunque el archivo venga de sur a norte.
+
+    `crs` : CRS del archivo cuando éste no lo trae (un .xyz nunca). Se ASIGNA,
+    no reproyecta; falla si el archivo trae otro.
     """
     with _abrir_raster(ruta) as src:
-        arr = _a_valor(src.read(1).astype(float), src)
-        tf = src.transform
-        crs = src.crs
+        crs = _crs_declarado(src, crs)
+        arr, tf = _norte_arriba(_a_valor(src.read(1).astype(float), src), src.transform)
         res = abs(src.transform[0])
     if _mostrar():
         print(
@@ -173,7 +205,7 @@ def cargar_bandas(
                 "Las bandas se numeran desde 1, como en rasterio y GDAL."
             )
         arr = _a_valor(src.read(list(bandas)).astype(float), src, bandas)
-        tf = src.transform
+        arr, tf = _norte_arriba(arr, src.transform)
         crs = src.crs
         res = abs(src.transform[0])
     if _mostrar():
@@ -256,14 +288,19 @@ def guardar_raster(
 
 
 def recortar_raster(
-    ruta: str | PathLike[str], mascara: gpd.GeoDataFrame, nodata: float = np.nan
+    ruta: str | PathLike[str],
+    mascara: gpd.GeoDataFrame,
+    nodata: float = np.nan,
+    crs: Any = None,
 ) -> tuple[FloatArray, Affine, CRS, float]:
     """Recorta un raster al contorno de una capa vector.
 
     Reproyecta la máscara al CRS del raster si difieren. Los píxeles fuera
     del contorno quedan como `nodata`. Aplica `scale`/`offset` del archivo si
     los declara (ver `_a_valor`). Devuelve
-    (array, transform, crs, resolucion_m).
+    (array, transform, crs, resolucion_m), con el norte arriba.
+
+    `crs` : CRS del archivo cuando éste no lo trae, como en `cargar_raster`.
 
     Cuando no se pisan, el error trae LOS DOS EXTENTS. No es decoración: como
     esta función YA alinea el CRS, un "no intersecta" solo puede significar que
@@ -273,7 +310,13 @@ def recortar_raster(
     ya está bien. **El fallo no es no fallar, es no decir por qué.**
     """
     with _abrir_raster(ruta) as src:
-        m = _a_crs(mascara, src.crs, "mascara")
+        crs = _crs_declarado(src, crs)
+        if crs is None:
+            raise ValueError(
+                f"'{ruta}' no trae CRS y no se puede alinear con la máscara.\n"
+                "   Haz: pásalo con crs=; viene en los metadatos del archivo"
+            )
+        m = _a_crs(mascara, crs, "mascara")
         _no_vacia(m, "mascara")
         geoms = [g.__geo_interface__ for g in m.geometry]
         try:
@@ -292,7 +335,7 @@ def recortar_raster(
                 f"  raster   ({rx0:.0f}, {ry0:.0f}) - ({rx1:.0f}, {ry1:.0f})\n"
                 f"  mascara  ({mx0:.0f}, {my0:.0f}) - ({mx1:.0f}, {my1:.0f})\n"
                 f"  separadas {dx / 1000:.1f} km en x y {dy / 1000:.1f} km en y, "
-                f"en {src.crs}.\n"
+                f"en {crs}.\n"
                 f"  El CRS ya se alineó aquí, así que no es de proyección: esta "
                 f"escena no cubre la zona. Consigue la que la cubra."
             ) from e
@@ -301,7 +344,7 @@ def recortar_raster(
         # `nodata`, igual que hace cargar_raster; si no, entraría como dato.
         arr = _a_valor(recorte[0].astype(float).filled(np.nan), src)
         arr[np.isnan(arr)] = nodata
-        crs = src.crs
+        arr, tf = _norte_arriba(arr, tf)
         res = abs(src.transform[0])
     return arr, tf, crs, res
 
@@ -362,7 +405,9 @@ def mosaico(
                     "merge junta valores crudos y no se pueden escalar después"
                 )
             fuentes = [
-                o if o.crs == crs_sal else WarpedVRT(o, crs=crs_sal, resampling=metodo)
+                o
+                if o.crs == crs_sal and o.transform.e < 0  # el VRT deja el norte arriba
+                else WarpedVRT(o, crs=crs_sal, resampling=metodo)
                 for o in origenes
             ]
             m = _a_crs(mascara, crs_sal, "mascara")
@@ -482,20 +527,13 @@ def remuestrear(
     """
     if res_destino <= 0:
         raise ValueError(f"res_destino {res_destino} debe ser > 0")
-    res_actual = abs(transform[0])
-    factor = res_actual / res_destino
+    fx, fy = abs(transform.a) / res_destino, abs(transform.e) / res_destino
     # ceil: int() trunca y pierde la fila/columna del borde
-    nuevo_ancho = math.ceil(arr.shape[1] * factor)
-    nuevo_alto = math.ceil(arr.shape[0] * factor)
-
-    tf_nuevo = rasterio.transform.Affine(
-        res_destino,
-        0.0,
-        transform.c,
-        0.0,
-        -res_destino,
-        transform.f,
-    )
+    nuevo_ancho = math.ceil(arr.shape[1] * fx)
+    nuevo_alto = math.ceil(arr.shape[0] * fy)
+    # escala el transform en vez de rehacerlo: con uno de sur a norte, dar por
+    # hecho el norte arriba dejaba el destino fuera de la fuente, todo NaN
+    tf_nuevo = transform @ Affine.scale(1 / fx, 1 / fy)
     # NaN y no empty: con ceil la malla sobresale de la fuente y la franja
     # sobrante quedaria en 0.0 o en memoria sin inicializar
     destino = np.full((nuevo_alto, nuevo_ancho), np.nan, dtype=np.float32)
@@ -511,6 +549,36 @@ def remuestrear(
         resampling=metodo,
     )
     return destino.astype(float), tf_nuevo
+
+
+def suavizar_raster(arr: FloatArray, transform: Affine, sigma: float) -> FloatArray:
+    """Filtro gaussiano: cada celda pasa a ser el promedio ponderado de sus vecinas.
+
+    `sigma` es la desviación estándar en unidades del CRS (metros en UTM), no en
+    píxeles: el mismo valor hace lo mismo a cualquier resolución. Empieza por un
+    píxel del MDE; pesan las celdas hasta unas 4 sigmas.
+
+    Para trazar curvas de nivel desde un MDE medido y ruidoso. A igual limpieza
+    mueve el terreno menos que engrosar la celda con `remuestrear`: en dos hojas
+    de 5 m de INEGI, 0.13 y 0.17 m de RMS contra 0.16 y 0.22.
+
+    TRAMPAS: (1) baja cimas, sube fondos y suaviza escarpes: no es para
+    pendiente ni para flujo. (2) No arregla un MDE malo, lo disimula: las
+    cotas falsas quedan igual de falsas con curvas más limpias.
+
+    El NaN sigue NaN y no contagia a sus vecinas, que se promedian solo con las
+    que tienen dato. Devuelve un array nuevo en la misma malla.
+    """
+    if not (sigma > 0 and math.isfinite(sigma)):
+        raise ValueError(f"sigma {sigma} debe ser un número > 0")
+    arr = np.asarray(arr, dtype=float)
+    if arr.ndim != 2:
+        raise ValueError(f"el ráster debe ser un array 2D; llegó {arr.ndim}D")
+    valido = np.isfinite(arr)
+    en_px = (sigma / abs(transform.e), sigma / abs(transform.a))
+    peso = gaussian_filter(valido.astype(float), en_px)
+    suma = gaussian_filter(np.where(valido, arr, 0.0), en_px)
+    return np.divide(suma, peso, out=np.full(arr.shape, np.nan), where=valido)
 
 
 def reproyectar_raster(
@@ -2887,7 +2955,7 @@ def curvas_de_nivel(
 
     Devuelve un GeoDataFrame de LineString con la columna `campo`; una curva
     cerrada sale como anillo. No suaviza: un MDE fino y ruidoso da curvas rotas
-    y anillos de pocos metros, y se engrosa antes con `remuestrear`.
+    y anillos de pocos metros, y se trata antes con `suavizar_raster`.
 
     Con un MDE de `interpolar_mde` es además el mejor QA que hay: redibujar las
     curvas y compararlas con las de partida (`concordancia_lineas`, una cota a

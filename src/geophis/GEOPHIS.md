@@ -210,16 +210,20 @@ ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
 ENTRADA_MDE = Path(r"C:\SIG\proyecto\datos\mde.tif")
 SALIDAS = Path(r"C:\SIG\proyecto\salidas")
 EQUIDISTANCIA = 5  # SUPUESTO, unidades de z: al menos 3.3 x el RMSE vertical del MDE
+CRS_MDE = None  # solo si el archivo no lo trae (.xyz de INEGI): el de sus metadatos
 RESOLUCION = 5  # SUPUESTO, m: nunca mas fina que el pixel del MDE
+SUAVIZADO = 5  # SUPUESTO, m: un pixel del MDE; quita el ruido antes de trazar
 
 # ── 1. CARGAR: EL MDE CON MARGEN, O LAS CURVAS NO LLEGAN AL LINDERO ────
 predio = geo.cargar(ENTRADA_PREDIO)
 EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
-mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, geo.crear_cuadro(predio, margen=4 * RESOLUCION))
+cuadro = geo.crear_cuadro(predio, margen=4 * (RESOLUCION + SUAVIZADO))  # el filtro mira hasta 4 sigmas
+mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, cuadro, crs=CRS_MDE)
 
-# ── 2. A UTM Y A LA RESOLUCION DE TRABAJO: AL ENGROSAR, QUITA RUIDO ────
+# ── 2. A UTM Y SIN RUIDO: EL FILTRO ES SOLO PARA TRAZAR CURVAS ─────────
 mde, tf = geo.reproyectar_raster(mde, tf, crs, EPSG_UTM, res_destino=RESOLUCION)
+mde = geo.suavizar_raster(mde, tf, SUAVIZADO)
 
 # ── 3. TRAZAR Y RECORTAR ───────────────────────────────────────────────
 curvas = geo.curvas_de_nivel(mde, tf, EPSG_UTM, EQUIDISTANCIA)
@@ -233,9 +237,10 @@ geo.guardar(curvas, SALIDAS / "CURVAS.shp")
 geo.guardar(curvas, SALIDAS / "CURVAS.dxf", z="cota")  # CAD: la cota en Z y una capa por cota
 ```
 
-- **Muchas curvas rotas o anillos de pocos metros** son ruido del MDE: sube `RESOLUCION`. En una prueba sintética (píxel de 1 m, ruido de 0.14 m, curvas cada 5 m), 172 de 247 medían menos de 20 m; remuestreado a 5 m, 3 de 73.
+- **Muchas curvas rotas o anillos de pocos metros** son ruido del MDE: sube `SUAVIZADO`, y mira cuánto movió la cota. En un MDE de terreno de INEGI (5 m, 4 x 4 km, curvas cada 5 m) bajaron de 1 482 curvas de menos de 50 m a 143 con 5 m, con 0.13 m de cambio RMS, y a 14 con 10 m, con 0.24 m.
+- **El filtro no arregla un MDE malo.** Revisa antes `resumen_raster`: cotas bajo el mar o mesetas largas son dato falso, y suavizadas solo se disimulan.
 - **La equidistancia no inventa detalle.** 3.3 veces el RMSE vertical es la exactitud clásica de una carta (90 % de los puntos dentro de media equidistancia).
-- **`simplificar` trata cada curva por su cuenta** y puede cruzar dos cotas. En esa prueba, con curvas cada 1 m: ningún cruce con tolerancia de 1 y 2 m, 129 con 5 m. Para aligerar, sube antes `RESOLUCION`.
+- **`simplificar` trata cada curva por su cuenta** y puede cruzar dos cotas. En una prueba sintética con curvas cada 1 m: ningún cruce con tolerancia de 1 y 2 m, 129 con 5 m. Para aligerar, sube antes `RESOLUCION`.
 
 ### M2. Rangos de pendiente desde un MDE
 
@@ -250,6 +255,7 @@ ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
 ENTRADA_MDE = Path(r"C:\SIG\proyecto\datos\mde.tif")
 SALIDAS = Path(r"C:\SIG\proyecto\salidas")
 ESCALA = 25_000  # compromiso de entrega; la UMM es consecuencia
+CRS_MDE = None  # solo si el archivo no lo trae (.xyz de INEGI): el de sus metadatos
 RESOLUCION = 10  # SUPUESTO, m: no mas fina que el pixel del MDE ni mas gruesa que ESCALA/1000 (4 celdas por UMM)
 RANGOS = [("0-15", 0, 15), ("15-45", 15, 45), ("45-100", 45, 100), (">100", 100, float("inf"))]
 CLASE_ALTA = ">100"  # cinta de escarpe: exenta del sieve, la UMM va como ancho
@@ -259,7 +265,7 @@ TOL = 0.01  # el borde es el del predio: el residuo legitimo es reparacion de ge
 predio = geo.cargar(ENTRADA_PREDIO)
 EPSG_UTM = geo.detectar_utm(predio)
 predio = geo.reproyectar(predio, EPSG_UTM, "predio")
-mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, geo.crear_cuadro(predio, margen=4 * RESOLUCION))
+mde, tf, crs, _ = geo.recortar_raster(ENTRADA_MDE, geo.crear_cuadro(predio, margen=4 * RESOLUCION), crs=CRS_MDE)
 
 # ── 2. A UTM Y A LA RESOLUCION DE TRABAJO ──────────────────────────────
 mde, tf = geo.reproyectar_raster(mde, tf, crs, EPSG_UTM, res_destino=RESOLUCION)
@@ -733,8 +739,8 @@ Cada fila es un fallo que ya pasó. La columna del medio es lo que de verdad lo 
 | la clase alta se encoge sin explicación | `vecinos` en el default 48 (terraceo), o la clase sieveada como mancha | `vecinos="medir"` y `exentos=[CLASE_ALTA]` (P1) |
 | el rango >100 % se dispara | rizo del spline: `h` cerca de λ/4 | mide `amplitud_rizo` y vuelve a derivar (P1, paso 4) |
 | mucha superficie "SIN ORIENTACION", el rango más bajo inflado, o `Aviso interpolar_mde: ... son planos exactos a la cota de una curva` | mesetas falsas a cota de curva: TIN (triángulos con sus tres vértices en una curva; los `quiebres` solo las quitan en vaguadas) o spline (todos los `vecinos` en una curva: muestreo mucho más fino que la separación, o pocos `vecinos`). Salen a 0 % y sin orientación, iguales a un llano | TIN: rangos bajos y exposición de un MDE spline (P3). Spline: acerca `intervalo_muestreo` a la separación o sube `vecinos` (`derivar_parametros` da los dos). `planos_de_curva` da la máscara |
-| las curvas salen rotas, dentadas o con muchos anillos de pocos metros | ruido de un MDE fino | `reproyectar_raster(..., res_destino=)` a una celda más gruesa antes de trazar (M1) |
-| dos curvas de distinta cota se cruzan | `simplificar` con tolerancia grande: no mira a la vecina | baja la tolerancia, o engrosa el MDE en vez de simplificar (M1) |
+| las curvas salen rotas, dentadas o con muchos anillos de pocos metros | ruido de un MDE fino | `suavizar_raster` antes de trazar (M1) |
+| dos curvas de distinta cota se cruzan | `simplificar` con tolerancia grande: no mira a la vecina | baja la tolerancia, o sube `RESOLUCION` en vez de simplificar (M1) |
 | `detectar_cota` avisa de una cota fuera de escalera | curva mal capturada: hace un pico falso | si cae dentro del cuadro de recorte, quítala (`seleccionar_por_atributo`) o corrígela |
 | `Aviso interpolar_mde: N ha del MDE sin dato de origen` | el extent de salida se sale de la envolvente de las curvas: el interpolador no extrapola, sale NaN y aguas abajo es hueco (pendiente NaN, código -1 al reclasificar) | en este orden: 1) sube `margen_borde_celdas` en `cuadros_mde` y recorta del archivo COMPLETO (recortar dos veces no devuelve lo que el primer recorte tiró); 2) comprueba que las curvas de verdad rebasan `cuadro_salida`, si la cartografía se acaba en el lindero hace falta otra fuente; 3) si no la hay, encoge `cuadro_salida`: mejor entregar menos superficie que inventarla (R8) |
 | `Aviso acumulacion_flujo: N celda(s) INTERIOR(es) sin salida de flujo` | sumideros del priority-flood | mira la fracción y `ES_SUMIDER`; `rellenar_sumideros` con su `informe` |
@@ -768,7 +774,7 @@ Todo FALLA sale en español y con la función delante: `ValueError` para datos y
 | .osm, .pbf | `cargar(ruta, capa="lines")` | |
 | .gdb (carpeta de File Geodatabase) | `cargar` | Multicapa: `capa=` |
 | .csv, .xlsx con columnas X/Y | `cargar_puntos(ruta, x=, y=, epsg=)`; en `convertir`, `x=, y=, crs=` | `cargar` no: un CSV no trae geometría ni CRS (FALLA y remite aquí). .xls no: guárdalo como .xlsx |
-| .tif, .asc, .img (ráster) | `cargar_raster`, `cargar_bandas` | Cualquier ráster que abra rasterio |
+| .tif, .asc, .img, .xyz en malla (ráster) | `cargar_raster`, `cargar_bandas` | Cualquier ráster que abra rasterio. Un .xyz no trae CRS: `crs=` en `cargar_raster` o `recortar_raster` |
 
 Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .kml, .kmz y .dxf (DXF solo guarda `Layer` y la geometría: las demás columnas se descartan y AVISA; `z="cota"` pasa la cota a la elevación). .csv y .xlsx guardan la tabla: los puntos con sus coordenadas, las líneas y polígonos solo con atributos. Otra extensión FALLA antes de escribir.
 
@@ -875,14 +881,15 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 
 ### raster.py: arrays 2D numpy + transform/crs
 
-- `cargar_raster(ruta)` → `(array, transform, crs, resolucion_m)`. NoData entra como NaN; aplica `scale`/`offset` (sin él, un Sentinel-2 L2A da un NDVI sesgado).
+- `cargar_raster(ruta, crs=None)` → `(array, transform, crs, resolucion_m)`, siempre con el norte arriba. `crs` ASIGNA el CRS si el archivo no lo trae (un .xyz de INEGI: está en sus metadatos); FALLA si trae otro. NoData entra como NaN; aplica `scale`/`offset` (sin él, un Sentinel-2 L2A da un NDVI sesgado).
 - `cargar_bandas(ruta, bandas=(1, 2, 3))` → la misma tupla con el array 3D `(banda, y, x)`, bandas numeradas desde 1. Sale en float (en uint8, `nir - rojo` hace underflow). Con una banda por archivo, usa `recortar_raster` por banda.
 - `guardar_raster(arr, ruta, transform, crs, nombres=None)`: GeoTIFF float32 con NoData NaN (float64 si algún valor supera 2**24, p. ej. una acumulación de flujo grande); 2D, 3D o lista de 2D (una banda cada uno). `nombres` en multibanda siempre: es lo único que viaja con el archivo. TRAMPA: no guardes el MDE acondicionado (R6).
-- `recortar_raster(ruta, mascara, nodata=nan)` → la tupla de 4; también sobre la URL de un COG. Sale float aunque el archivo sea entero. El `crs` es de rasterio (sin `.name`: `pyproj.CRS(crs).name`). FALLA "no intersecta" cuando la escena no cubre la zona (no es de proyección), con los dos extents.
+- `recortar_raster(ruta, mascara, nodata=nan, crs=None)` → la tupla de 4; `crs` como en `cargar_raster`, y sin CRS FALLA; también sobre la URL de un COG. Sale float aunque el archivo sea entero. El `crs` es de rasterio (sin `.name`: `pyproj.CRS(crs).name`). FALLA "no intersecta" cuando la escena no cubre la zona (no es de proyección), con los dos extents.
 - `mosaico(rutas, mascara, crs=None, metodo=nearest)` → la tupla de 4: junta rásters de una banda leyendo solo el rectángulo de `mascara`. En el solape gana la primera ruta. AVISA del % de la máscara sin dato. FALLA con escalas u offsets distintos entre fuentes.
 - `rellenar_nodata(arr)`: NaN ← píxel válido más cercano. Solo para hidrología (R6, R8).
 - `mascara_relleno(mde_original, iteraciones=1)`: celdas cuya ventana 3x3 tocó el relleno. Salida de emergencia para un .tif que ya venía relleno: `calcular_pendiente(..., invalidar=relleno)`.
 - `remuestrear(arr, transform, crs, res_destino, metodo=bilinear)` → `(array, transform)` en el mismo CRS.
+- `suavizar_raster(arr, transform, sigma)` → array en la misma malla. Filtro gaussiano para trazar curvas desde un MDE ruidoso; `sigma` en metros (unidades del CRS), empieza por un píxel. El NaN sigue NaN y no contagia. TRAMPA: baja cimas y suaviza escarpes: no lo uses para pendiente ni flujo, y no arregla un MDE malo. VER: M1.
 - `reproyectar_raster(arr, transform, crs, crs_destino, res_destino=None, metodo=bilinear)` → `(array, transform)`; la malla se recalcula. TRAMPA: bilineal inventa clases en un categórico; usa `Resampling.nearest`.
 - `indice_vegetacion(tipo, rojo=None, verde=None, azul=None, nir=None, swir1=None, swir2=None)` → array float. `"ndvi"`, `"ndmi"`, `"ndwi"`, `"mndwi"`, `"nbr"`; sin NIR, `"vari"` o `"exg"`. Las bandas van por NOMBRE (`indice_vegetacion("ndvi", **bandas)`). No umbraliza: sigue `reclasificar_rangos` o `zonificar`. Denominador 0 → NaN.
 - `interpolar_mde(curvas, campo, resolucion=None, equidistancia=None, intervalo_muestreo=None, cuadro=None, metodo=None, suavizado=0.0, vecinos=None, lambda_m=None, amplitud_rizo=None, quiebres=None, paso_quiebre=None, parametros=None)` → `(array, transform)`. Curvas → MDE; no extrapola (NaN fuera de la envolvente). `parametros=p` rellena `resolucion`, `equidistancia`, `intervalo_muestreo`, `vecinos`, `lambda_m` y `metodo`; lo pasado a mano manda. `metodo`: `"spline"`/`"tps"` (default), `"tin"`, `"malla"` (opcional, P3) o `"idw"` (respaldo). `quiebres`: líneas sin cota (cauces) que reciben z de sus cruces (`cotas_por_cruce`), cada `paso_quiebre` (default `h/2`); solo con `"tin"` o `"malla"`. `suavizado` y `vecinos` son del spline; la malla los ignora y muestrea a `min(intervalo_muestreo, h/2)`. Defaults sin `parametros`: `resolucion` = λ/2 hacia arriba e `intervalo_muestreo` = λ, nunca la equidistancia. TRAMPA: con spline, `h` bajo λ/2 deja entrar el rizo como pendiente espuria `A·sin(2πh/λ)/h` (máxima en `h ≈ λ/4`); con `amplitud_rizo=A` medida, el aviso reporta esa espuria. AVISA siempre de `sin dato: N ha` (R8) y de los planos exactos a cota de curva, con las ha. FALLA con CRS no proyectado en metros. VER: P1, P2, P3.
@@ -898,7 +905,7 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `sombreado(mde, resolucion, azimut=315.0, altitud=45.0, z_factor=1.0)` → uint8 0-255 (Horn). 0 es NoData y sombra total.
 - `estadisticas_zonales(arr, transform, zonas, campo, estadisticas=("media", "min", "max", "n"))` → DataFrame por zona con `n_celdas` y `n_nan`; una celda es de la zona si su centro cae dentro. AVISA de zonas más chicas que el píxel. FALLA con zonas solapadas (`resolver_por_prioridad`) o si ninguna cubre una celda (otro CRS).
 - `alinear_rasters(referencia, *otros, metodo=bilinear)` → arrays en la malla de `referencia`; cada ráster es `(arr, transform, crs)`. TRAMPA: misma forma con distinto transform se suma sin error y da basura. Categóricos: `nearest`.
-- `curvas_de_nivel(mde, transform, crs, equidistancia, base=0.0, campo="cota")` → líneas con `campo`, niveles `base + k*equidistancia`, en las unidades de z del MDE. El NaN corta la curva. No suaviza: un MDE ruidoso se engrosa antes con `remuestrear` o `reproyectar_raster`. También es el control de un MDE interpolado: compáralas con las de partida con `concordancia_lineas`. VER: M1.
+- `curvas_de_nivel(mde, transform, crs, equidistancia, base=0.0, campo="cota")` → líneas con `campo`, niveles `base + k*equidistancia`, en las unidades de z del MDE. El NaN corta la curva. No suaviza: un MDE ruidoso pasa antes por `suavizar_raster`. También es el control de un MDE interpolado: compáralas con las de partida con `concordancia_lineas`. VER: M1.
 - `vista_previa(capa_o_array, ruta, transform=None, ancho_px=1200)`: PNG en grises para mirar (array estirado p2-p98, capa en blanco; tupla `(array, capa)` con `transform`). No es una lámina. Opcional; no va al entregable.
 - `calcular_orientacion(mde, resolucion, unidad="clase", z_factor=1.0, invalidar=None)`: Horn 3x3. `"clase"` → uint8 0 = sin orientación (NoData o exactamente plano), 1 N, 2 E, 3 S, 4 O; `"grados"` → 0-360 con NaN. TRAMPA: en un TIN el plano es artefacto; para entregar, `orientacion + 1` y "SIN ORIENTACION", no "PLANO". VER: P3.
 - `calcular_pendiente(mde, resolucion, unidad="porcentaje", z_factor=1.0, invalidar=None)` → float32. Horn 3x3; `resolucion` = el `transform`, no una constante. Regla NoData 7 de 8. `z_factor=0.3048` con z en pies. 100 % = 45°. Recibe el NaN intacto (R8).

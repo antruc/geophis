@@ -126,6 +126,7 @@ import geophis as geo
 | [`rellenar_nodata`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | NaN ← píxel válido más cercano |
 | [`mascara_relleno`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Booleana, celdas cuya ventana 3x3 contaminó `rellenar_nodata` (la zona rellenada es meseta plana al 0% sin marcar) |
 | [`remuestrear`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Devuelve `(array, transform)` |
+| [`suavizar_raster`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Filtro gaussiano en metros, para trazar curvas desde un MDE ruidoso |
 | [`reproyectar_raster`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Devuelve `(array, transform)` |
 | [`indice_vegetacion`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Devuelve array float |
 | [`interpolar_mde`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Curvas de nivel vectoriales → MDE continuo → `(array, transform)` |

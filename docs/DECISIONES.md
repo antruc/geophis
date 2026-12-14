@@ -139,9 +139,24 @@ Esta sección aplica cuando la carta de curvas es la única fuente de altura. Co
 
 ### Curvas desde un MDE ya hecho
 
-`curvas_de_nivel` no suaviza, y la receta M1 engrosa el MDE antes de trazar. Medido en una superficie sintética de 1 km con píxel de 1 m y ruido de 0.14 m, curvas cada 5 m: 247 curvas, 172 de menos de 20 m; remuestreado a 2 m, 30 de 102; a 5 m, 3 de 73. Un filtro gaussiano de 3 píxeles dio casi lo mismo (2 de 72) con cinco veces más vértices, así que no se añadió una función de suavizado.
+`curvas_de_nivel` no suaviza; la receta M1 pasa antes el MDE por `suavizar_raster`. Al principio no hubo filtro: en una superficie sintética, engrosar la celda limpiaba casi igual. Con un MDE real se vio la diferencia. Medido en dos hojas de terreno de INEGI (E13A19A1 y A3, fotogrametría, píxel de 5 m), en un recorte de 4 x 4 km y con curvas cada 5 m:
+
+| Hoja | Método | Curvas | De menos de 50 m | Cambio de cota (RMS) | Desplazamiento mediano |
+|---|---|---|---|---|---|
+| A1 | sin tratar | 1 815 | 1 482 | 0 | 0 |
+| A1 | `remuestrear` a 10 m | 350 | 164 | 0.16 m | 1.3 m |
+| A1 | `suavizar_raster`, 5 m | 336 | 143 | 0.13 m | 1.1 m |
+| A3 | sin tratar | 349 | 170 | 0 | 0 |
+| A3 | `remuestrear` a 10 m | 197 | 31 | 0.22 m | 0.8 m |
+| A3 | `suavizar_raster`, 5 m | 187 | 21 | 0.17 m | 0.6 m |
+
+El filtro limpia algo más y mueve menos el terreno, a cambio de unas dos veces más vértices. `sigma` va en metros y no en píxeles para que el valor no cambie de sentido con la resolución. No se aplica solo: en un MDE interpolado de curvas con cotas de -177 m, el filtro dejó las curvas más limpias e igual de falsas.
 
 Aligerar con `simplificar` es peor: trata cada línea por su cuenta. Con curvas cada 1 m, 129 cruces entre cotas distintas con tolerancia de 5 m, y ninguno con 1 y 2 m.
+
+### El norte arriba se fija al leer
+
+Los .xyz de INEGI vienen de sur a norte y sin CRS. `remuestrear` devolvía todo NaN sin avisar, y la orientación y el sombreado, que dan por hecho que la fila 0 es el norte, habrían cambiado norte por sur. Se voltea en los lectores (`cargar_raster`, `cargar_bandas`, `recortar_raster`, `mosaico`) y no en cada función, para que ninguna tenga que acordarse. El CRS se declara con `crs=`, como en `cargar`.
 
 ### La separación entre curvas se mide por G'(0)
 

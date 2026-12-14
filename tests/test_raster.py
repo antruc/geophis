@@ -194,6 +194,68 @@ def test_remuestrear_tamano_no_divisible_no_pierde_borde():
     assert nuevo.shape == (3, 3)  # ceil(2.5): el borde no se pierde
 
 
+def test_raster_de_sur_a_norte_y_sin_crs_se_lee_bien(tmp_path):
+    """Un .xyz como los de INEGI: filas de sur a norte y sin CRS."""
+    x = 500_002.5 + 5 * np.arange(40)
+    y = 2_000_002.5 + 5 * np.arange(30)
+    lineas = [f"{a:.1f} {b:.1f} {(b - 2e6) * 0.2:.3f}" for b in y for a in x]
+    ruta = tmp_path / "mdt.xyz"
+    ruta.write_text("\n".join(lineas) + "\n")
+
+    mde, tf, crs, res = geo.cargar_raster(ruta, crs=32613)
+    assert tf.e == -5 and tf.f == 2_000_150 and res == 5 and crs == UTM
+    assert mde[0, 0] > mde[-1, 0]  # sube al norte, y el norte es la fila 0
+    # ladera que baja al sur: clase 3. Leida al reves salia norte
+    assert set(np.unique(geo.calcular_orientacion(mde, tf)[1:-1, 1:-1])) == {3}
+    grueso, tf2 = geo.remuestrear(mde, tf, crs, 10)
+    assert grueso.shape == (15, 20) and np.isfinite(grueso).all()
+    # y aunque el transform de sur a norte se arme a mano
+    al_reves, _ = geo.remuestrear(mde[::-1], Affine(5, 0, 5e5, 0, 5, 2e6), crs, 10)
+    assert np.allclose(al_reves[::-1], grueso)
+
+    zona = _gdf_box(500_050, 2_000_050, 500_100, 2_000_100)
+    with pytest.raises(ValueError, match="no trae CRS"):
+        geo.recortar_raster(ruta, zona)
+    r, tr, _, _ = geo.recortar_raster(ruta, zona, crs=32613)
+    assert tr.e == -5 and tr.f == 2_000_100
+    assert r[0, 0] == pytest.approx(19.5)  # la celda de y = 2 000 097.5
+
+    tif = _tif(tmp_path, np.ones((3, 3)))
+    with pytest.raises(ValueError, match="ya trae CRS"):
+        geo.cargar_raster(tif, crs=6368)
+
+
+def test_mosaico_con_una_fuente_de_sur_a_norte(tmp_path):
+    ruta = tmp_path / "sur.tif"
+    fila = np.arange(10.0)[:, None] + 0.5
+    geo.guardar_raster(np.repeat(fila, 10, axis=1), ruta, Affine(1, 0, 5e5, 0, 1, 2e6), UTM)
+    m, tf, _, _ = geo.mosaico([ruta], _gdf_box(500_002, 2_000_002, 500_008, 2_000_008))
+    assert tf.e < 0 and m[0, 0] == pytest.approx(7.5) and m[-1, 0] == pytest.approx(2.5)
+
+
+def test_suavizar_raster_quita_ruido_y_respeta_plano_rampa_y_nan():
+    tf = Affine(5, 0, 0, 0, -5, 0)
+    rampa = np.tile(np.arange(60.0), (60, 1))
+    s = geo.suavizar_raster(rampa, tf, sigma=5)
+    assert np.allclose(s[:, 5:-5], rampa[:, 5:-5])  # una ladera pareja no se mueve
+    ruido = np.random.default_rng(0).normal(0, 1, (60, 60))
+    assert geo.suavizar_raster(ruido, tf, sigma=5).std() < 0.35  # 1/(2*raiz(pi)) = 0.28
+
+    hueco = np.full((20, 20), 7.0)
+    hueco[8:12, 8:12] = np.nan
+    s = geo.suavizar_raster(hueco, tf, sigma=10)
+    assert np.array_equal(np.isnan(s), np.isnan(hueco))
+    assert np.allclose(s[~np.isnan(s)], 7)  # el hueco no entra como 0
+    # metros, no pixeles: a celda doble, el mismo sigma es la mitad de celdas
+    pico = np.zeros((41, 41))
+    pico[20, 20] = 1
+    fino = geo.suavizar_raster(pico, tf, sigma=10)
+    grueso = geo.suavizar_raster(pico, Affine(10, 0, 0, 0, -10, 0), sigma=10)
+    assert fino.max() < grueso.max()
+    with pytest.raises(ValueError, match="sigma"):
+        geo.suavizar_raster(pico, tf, sigma=0)
+
+
 # ---- recorte con vector ---------------------------------------------------
 
 
