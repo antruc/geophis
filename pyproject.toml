@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "geophis"
 # una sola fuente: src/geophis/__init__.py
 dynamic = ["version"]
-description = "Librería SIG en español para trabajo forestal y territorial: de shapefiles y MDE a curvas de nivel, pendientes, cuencas y hectáreas por clase, en scripts que una IA puede escribir por ti."
+description = "Librería de Python para SIG en español: curvas de nivel, pendientes, cuencas y superficies en hectáreas desde shapefiles y MDE, sobre geopandas y rasterio."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Antruc" }]
