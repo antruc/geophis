@@ -67,6 +67,23 @@ def test_cargar_formato_desconocido(tmp_path):
         geo.cargar(tmp_path / "nota.txt")
 
 
+@pytest.mark.parametrize("nombre", ["malo.kml", "malo.kmz", "malo.geojson"])
+@pytest.mark.parametrize("leer", [geo.cargar, geo.leer_cabecera, geo.listar_capas])
+def test_archivo_danado_sale_en_espanol(tmp_path, leer, nombre):
+    """GDAL abre el formato y falla al leerlo: DataSourceError, no DataLayerError."""
+    ruta = tmp_path / nombre
+    ruta.write_text(
+        '{"type":"FeatureCollection","features":[{' if "json" in nombre else "<kml><rot"
+    )
+    with pytest.raises(ValueError, match="dañado o incompleto") as e:
+        leer(ruta)
+    # una sola línea en español: Nahual la muestra tal cual, sin el prefijo
+    mensaje = str(e.value)
+    assert mensaje.startswith(f"{leer.__name__}: ") and "\n" not in mensaje
+    original = e.value.original  # el texto de GDAL, para quien depura
+    assert type(original).__name__ == "DataSourceError" and str(original) not in mensaje
+
+
 @pytest.mark.parametrize("nombre", ["", "carpeta/", "x.abc", "sin_ext"])
 def test_guardar_ruta_mala_no_escribe_nada(tmp_path, pol, nombre):
     ruta = str(tmp_path / nombre) if nombre else ""

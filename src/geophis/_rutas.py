@@ -15,7 +15,7 @@ from os import PathLike
 from typing import Any
 
 import geopandas as gpd
-from pyogrio.errors import DataLayerError  # ya viene con geopandas
+from pyogrio.errors import DataLayerError, DataSourceError  # ya viene con geopandas
 
 
 _DISCO_LLENO = (
@@ -104,6 +104,13 @@ def _traducir_errores(ruta: Any, aparte: bool = False) -> Iterator[None]:
         for clave, (tipo, es) in _ERRORES_ES.items():
             if clave in texto:
                 raise tipo(es.format(ruta=ruta)) from e
+        # al leer, GDAL reconoce el formato pero no abre el archivo. Sin `Haz:` (el
+        # arreglo no es código) y sin el texto en inglés, que queda en `e.original`
+        if isinstance(e, DataSourceError) and not aparte:
+            raise ValueError(
+                f"'{ruta}' no se pudo abrir, casi siempre porque está dañado o "
+                "incompleto: expórtalo o descárgalo de nuevo"
+            ) from e
         # uno desconocido de pyogrio sale en español; el detalle de GDAL al final
         if isinstance(e, DataLayerError):  # FeatureError hereda de esta
             raise ValueError(f"GDAL no pudo con '{ruta}': {texto}") from e
