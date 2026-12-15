@@ -21,8 +21,6 @@ WPT = """\
 """
 
 # Un track con 2 tramos, una linea por tramo.
-# ponytail: sin tramo de 1 punto; GDAL no puede ni leer la capa tracks con eso
-# (ver test_cargar_tracks_tramo_de_un_punto_falla_claro).
 TRK = """\
 <?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="test"
@@ -101,29 +99,148 @@ def test_cargar_tracks_sin_time_no_revienta(gpx):
     assert (g["START_TIME"] == "").all() and (g["END_TIME"] == "").all()
 
 
-def test_cargar_tracks_tramo_de_un_punto_falla_claro(gpx):
-    roto = TRK.replace(
-        "  </trk>",
-        "    <trkseg>\n"
-        '      <trkpt lat="20.54" lon="-104.54"><time>2026-02-20T16:00:00Z</time></trkpt>\n'
-        "    </trkseg>\n"
-        "  </trk>",
-    )
-    with pytest.raises(ValueError, match="tramo de un solo punto"):
-        geo.cargar_tracks(gpx(roto))
+PUNTO_SUELTO = (
+    '<trkseg><trkpt lat="20.54" lon="-104.54"><time>2026-02-20T16:00:00Z</time></trkpt>'
+    "</trkseg>"
+)
 
 
-def test_convertir_gpx_con_tramo_roto_falla_claro(gpx, tmp_path):
-    """El sondeo de capas tragaba el error y convertía la capa vacía de waypoints."""
-    roto = TRK.replace(
-        "  </trk>",
-        "    <trkseg>\n"
-        '      <trkpt lat="20.54" lon="-104.54"><time>2026-02-20T16:00:00Z</time></trkpt>\n'
-        "    </trkseg>\n"
-        "  </trk>",
+def test_tramo_de_un_punto_se_omite_con_aviso(gpx, tmp_path, capsys):
+    """Un tramo así bloqueaba el archivo entero; los demás tramos del track son buenos."""
+    ruta = gpx(TRK.replace("  </trk>", PUNTO_SUELTO + "</trk>"))
+    assert len(geo.cargar_tracks(ruta)) == 2
+    assert "1 tramo(s) de un solo punto" in capsys.readouterr().out
+    geo.convertir(ruta, tmp_path / "salida.shp")
+    assert len(geo.cargar(tmp_path / "salida.shp")) == 2
+    # `cargar` lee el track entero: perdería los tramos buenos, así que falla
+    with pytest.raises(ValueError, match="línea de un solo punto"):
+        geo.cargar(ruta, capa="tracks")
+
+
+def test_gpx_sin_ninguna_linea_valida_falla_claro(gpx, tmp_path):
+    """No se convierte en silencio a una capa vacía."""
+    cabeza = TRK[: TRK.index("<trk>")]
+    ruta = gpx(f"{cabeza}<trk><name>x</name>{PUNTO_SUELTO}</trk></gpx>")
+    for fn in (geo.convertir, geo.convertir_todo):
+        with pytest.raises(ValueError, match="que convertir"):
+            fn(ruta, tmp_path / "salida.shp")
+
+
+def test_ruta_de_un_punto_se_omite_con_aviso(gpx, capsys):
+    buena = '<rtept lat="20" lon="-105"/><rtept lat="20.1" lon="-105"/>'
+    cabeza = TRK[: TRK.index("<trk>")]
+    ruta = gpx(
+        f'{cabeza}<rte><name>a</name><rtept lat="20" lon="-105"/></rte>'
+        f"<rte><name>b</name>{buena}</rte></gpx>"
     )
-    with pytest.raises(ValueError, match="tramo de un solo punto"):
-        geo.convertir(gpx(roto), tmp_path / "salida.shp")
+    assert list(geo.cargar_gpx(ruta)["name"]) == ["b"]
+    assert "1 ruta(s) con menos de dos puntos" in capsys.readouterr().out
+
+
+def test_gpx_mixto_va_entero_a_un_archivo(tmp_path, capsys):
+    import xml.etree.ElementTree as ET
+
+    import geopandas as gpd
+    from shapely.geometry import GeometryCollection, LineString, Point, box
+
+    cerrada = LineString([(0, 0), (9, 0), (9, 9), (0, 0)])
+    hueco = box(0, 0, 9, 9).difference(box(3, 3, 6, 6))
+    capa = gpd.GeoDataFrame(
+        {"name": ["linea", "pol", "punto", "col"], "ele": [None, None, 5.0, None]},
+        geometry=[
+            cerrada,
+            hueco,
+            Point(1, 1),
+            GeometryCollection([Point(2, 2), cerrada]),
+        ],
+        crs=4326,
+    )
+    ruta = geo.guardar(capa, tmp_path / "m.gpx")
+    assert "se descartan" not in capsys.readouterr().out  # `ele` vacío de las líneas
+    raiz = ET.parse(ruta).getroot()
+    orden = [e.tag.split("}")[1] for e in raiz]
+    assert orden == ["metadata", "wpt", "wpt", "trk", "trk", "trk"]  # el del esquema
+    assert float(raiz.find(".//{*}bounds").get("maxlon")) == 9
+    assert list(geo.cargar_waypoints(ruta)["ELEVATION"])[0] == 5
+    tracks = geo.cargar(ruta, capa="tracks")
+    assert list(tracks["name"]) == ["linea", "pol", "col"]
+    # la línea cerrada se conserva, y el hueco va como segundo tramo
+    assert [len(g.geoms) for g in tracks.geometry] == [1, 2, 1]
+    assert tracks.geometry.iloc[0].geoms[0].equals(cerrada)
+
+    kml = geo.guardar(capa, tmp_path / "m.kml")
+    assert geo.convertir_todo(kml, tmp_path / "t.gpx") == [str(tmp_path / "t.gpx")]
+    assert len(geo.cargar_waypoints(tmp_path / "t.gpx")) == 2
+
+
+# Como exporta Gaia: otro espacio sin prefijo dentro de <extensions>
+GAIA = """\
+<?xml version="1.0"?>
+<gpx version="1.1" creator="GaiaGPS" xmlns="http://www.topografix.com/GPX/1/1">
+<metadata><bounds minlat="0" minlon="0" maxlat="9" maxlon="9"/></metadata>
+<wpt lat="20" lon="-105"><ele>7</ele><name>w</name></wpt>
+<rte><name>r</name><rtept lat="20" lon="-105"><ele>1</ele></rtept>\
+<rtept lat="21" lon="-105"><ele>2</ele></rtept></rte>
+<trk><name>t</name><extensions><line xmlns="http://www.topografix.com/GPX/gpx_style/0/2">\
+<color>ff0000</color></line></extensions>
+<trkseg><trkpt lat="20" lon="-105"><ele>3</ele><time>2026-01-01T00:00:00Z</time></trkpt>\
+<trkpt lat="21" lon="-105"><ele>4</ele><time>2026-01-01T01:00:00Z</time></trkpt></trkseg>
+<trkseg><trkpt lat="20" lon="-104"><ele>5</ele></trkpt>\
+<trkpt lat="21" lon="-104"/></trkseg></trk>
+</gpx>
+"""
+
+
+def test_rutas_y_tracks_llevan_la_elevacion_en_z(gpx, tmp_path, capsys):
+    ruta = gpx(GAIA)
+    rutas = geo.cargar_gpx(ruta, capa="routes")
+    assert [c[2] for c in rutas.geometry.iloc[0].coords] == [1, 2]
+    tracks = geo.cargar_tracks(ruta)
+    assert [c[2] for c in tracks.geometry.iloc[0].coords] == [3, 4]
+    # falta la de un punto: en 2D, no con un 0 inventado; el .shp sí lo pone, y avisa
+    assert list(tracks.has_z) == [True, False]
+    geo.guardar(tracks, tmp_path / "t.shp")
+    assert "1 de 2 entidades no traen elevación" in capsys.readouterr().out
+
+
+def test_leer_cabecera_lista_las_capas_gpx_con_datos(gpx):
+    ruta = gpx(GAIA)
+    c = geo.leer_cabecera(ruta)
+    assert c["capas"] == ["waypoints", "routes", "tracks"] and c["capa"] == "waypoints"
+    assert geo.leer_cabecera(ruta, capa="tracks")["tipos"] == ["LineString"]
+    assert geo.leer_cabecera(gpx(WPT))["capas"] == []
+
+
+def test_gpx_a_gpx_es_una_copia(gpx, tmp_path):
+    """Por la tabla se perdían la hora y la elevación de cada punto."""
+    import xml.etree.ElementTree as ET
+
+    ruta = gpx(GAIA)
+    (todo,) = geo.convertir_todo(ruta, tmp_path / "nueva" / "todo.gpx")
+    assert open(todo, "rb").read() == ruta.read_bytes()
+
+    solo = geo.convertir(ruta, tmp_path / "t.gpx", capa="tracks")
+    texto = solo.read_text(encoding="utf-8")
+    assert '<gpx xmlns="http://www.topografix.com/GPX/1/1"' in texto
+    raiz = ET.fromstring(texto)
+    assert [e.tag.split("}")[1] for e in raiz] == ["metadata", "trk"]
+    assert len(raiz.findall(".//{*}time")) == 2 and len(raiz.findall(".//{*}ele")) == 3
+    assert "bounds" not in texto and "ff0000" in texto
+    assert len(geo.cargar_tracks(solo)) == 2
+    with pytest.raises(ValueError, match="que convertir"):
+        geo.convertir(gpx(WPT), tmp_path / "x.gpx", capa="tracks")
+
+
+def test_gpx_como_route_con_lineas_de_varias_partes(tmp_path, gdf, capsys):
+    """Salía un track aunque se pidieran rutas, o fallaba si había también líneas simples."""
+    from shapely.geometry import LineString, MultiLineString, Point
+
+    a, b = LineString([(0, 0), (1, 1)]), LineString([(2, 2), (3, 3)])
+    capa = gdf(a, MultiLineString([a, b]), Point(5, 5), crs=4326, name=["x", "y", "p"])
+    ruta = geo.guardar(capa, tmp_path / "r.gpx", gpx_como="route")
+    assert "una por parte" in capsys.readouterr().out
+    assert list(geo.cargar_gpx(ruta, capa="routes")["name"]) == ["x", "y", "y"]
+    assert "<trk>" not in ruta.read_text(encoding="utf-8")
 
 
 def _poligono_utm(lado=100.0, **attrs):

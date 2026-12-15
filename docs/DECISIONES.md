@@ -344,6 +344,23 @@ Se revisó cada formato que escribe `guardar` contra el estándar y contra lo qu
 
 Se decide por `x`/`y`, no por la extensión: `cargar("wkt.csv", crs=...)` ya abre un CSV con columna WKT, y mandar todo .csv a `cargar_puntos` lo rompería. `transformar` es una función y no un nombre (`geometria="puntos_a_linea"`) para que geophis no tenga que conocer el menú de nadie.
 
+### Convertir todo, un archivo por tipo (sin publicar)
+
+Un GPX de Gaia GPS con 1 waypoint y 1000 tracks se convertía a un .shp de 1 punto, sin aviso. El mismo dato en KML fallaba por mezclar tipos, y otro KML con 107 carpetas daba un .shp vacío porque la primera no traía nada.
+
+- **`convertir_todo` aparte, no un cambio en `convertir`.** `convertir` devuelve una ruta y hay quien la usa; ahora avisa de las capas que deja fuera.
+- **Por tipo de geometría, no por capa.** Por capa, el KML de 107 carpetas daba 85 archivos; por tipo da 3. La capa de origen va en `CAPA`.
+- **Un track cerrado sigue siendo línea.** Gaia exporta las áreas a GPX como tracks, pero un recorrido que vuelve a su inicio se ve igual.
+- **El KML se lee una vez, con un VRT que une las carpetas.** LIBKML interpreta el archivo entero en cada apertura: carpeta por carpeta eran 88 s, unido menos de 1 s.
+- **Un GPX mixto se escribe entero.** GDAL escribe un solo tipo por archivo y no añade a un GPX que ya existe: se escriben dos y se juntan los elementos. Así lo hacen Gaia y togpx.
+- **Un tramo o ruta de un solo punto se omite con aviso.** Antes bloqueaba el archivo entero. toGeoJSON también lo omite, pero callado. No se pasa a waypoint: sería un punto que nadie marcó.
+- **De GPX a GPX se copia el archivo, no se convierte.** Una tabla no tiene dónde llevar la hora de cada punto: un GPX de Gaia con 13 697 horas y 18 488 elevaciones salía sin ninguna.
+- **La elevación de rutas y tracks va en la Z, solo si la traen todos los puntos de la línea.** Con uno sin dato habría que inventarlo. Un .shp pone 0 a las líneas sin Z si otras la tienen; se avisa.
+- **`leer_cabecera` lista las capas de un GPX solo si hay más de una con datos.** Antes siempre daba `[]`, y Nahual no tenía cómo saber que había tracks además de waypoints.
+- **KML y KMZ escriben las geometrías defectuosas, con aviso.** LIBKML en modo estricto rechaza el archivo entero por un polígono inválido, y 5 de 11 exportaciones reales de Gaia traen alguno: ni un KML de Gaia se podía volver a guardar en KML. El modo estricto se apaga (`LIBKML_STRICT_COMPLIANCE`) solo en esa escritura y solo si hay uno. No se reparan: puede cambiar una superficie. El aviso separa las que vienen defectuosas de origen de las que causa redondear. Ese modo también rechaza coordenadas imposibles, así que `guardar` lo comprueba aparte.
+- **El contorno se calcula solo a los polígonos.** Con `boundary` a toda la capa, una línea cerrada quedaba vacía y se perdía.
+- **Un .shp con tipos mezclados falla antes de escribir.** GDAL solo fallaba según el orden: con una línea primero, escribía los polígonos como su contorno sin decir nada.
+
 ### Errores en español en toda la API (2.2.1)
 
 Un sondeo llamó a las 150 funciones públicas con entradas malas pero comunes (capa vacía, fila sin coordenada, polígono en moño, CRS que no existe, campo que no está, NaN, ráster 1D, "10" donde va 10) y encontró 800 combinaciones que salían en inglés, en 112 funciones (contando las de un argumento del tipo equivocado); después del arreglo, ninguna: `TypeError` de pandas, `GEOSException` de shapely, `CRSError` de pyproj, `KeyError` sin texto. Una era peor que inglés: la fila sin coordenada que deja `cargar_puntos` rompía el propio mensaje en español de `puntos_a_linea` (`sorted` de un tipo nulo contra texto), y en Nahual salía como fallo interno.

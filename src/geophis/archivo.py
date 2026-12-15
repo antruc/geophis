@@ -4,21 +4,24 @@ import csv
 import html
 import os
 import re
+import shutil
 import tempfile
 import unicodedata
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from os import PathLike
 from typing import Any
+from xml.sax.saxutils import escape, quoteattr
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
 from pyproj import CRS
-from shapely.geometry import LineString, MultiLineString
+from shapely.geometry import LineString, MultiLineString, MultiPoint
 from shapely.geometry.base import BaseGeometry
 
 from .metrologia import _paso_escalera
@@ -33,7 +36,13 @@ from .proyeccion import (
     _no_vacia,
     calcular_coordenadas,
 )
-from ._rutas import _escribir_aparte, _exigir_archivo, _exigir_salida, _traducir_errores
+from ._rutas import (
+    _es_remota,
+    _escribir_aparte,
+    _exigir_archivo,
+    _exigir_salida,
+    _traducir_errores,
+)
 from ._salida import _callado, _mostrar
 
 # Formatos que exigen WGS84 lon/lat (EPSG:4326) y driver propio de GDAL.
@@ -192,7 +201,8 @@ def cargar(
     capa : str, opcional
         Nombre de la capa a leer. Necesario en formatos multicapa: GPX
         (waypoints/routes/tracks) y GeoPackage con varias capas. Si es None
-        lee la primera/única.
+        lee la primera/única; si esa está vacía, la primera con datos, y avisa
+        (salvo en GPX: ver `cargar_gpx`).
     bbox : capa, geometría o (minx, miny, maxx, maxy), opcional
         Lee SOLO las entidades que tocan esa ventana, usando el índice
         espacial del archivo. No es un recorte: devuelve las entidades
@@ -231,6 +241,29 @@ def cargar(
     --------
     GeoDataFrame
     """
+    gdf = _leer(ruta, capa, bbox, crs)
+    # Polygon con MultiPolygon es normal (un .shp no los distingue): solo se
+    # avisa si se mezclan FAMILIAS, y el filtro sugerido es el de la mayoritaria
+    familia = _familias(gdf).dropna()
+    if familia.nunique() > 1:
+        mayor = familia.value_counts().index[0]
+        tipos = [mayor, "Multi" + mayor]
+        print(
+            f"Aviso cargar: '{ruta}' mezcla geometrías {sorted(set(gdf.geom_type.dropna()))}; "
+            "separa cada tipo en su capa.\n"
+            f"   Haz: gdf[gdf.geom_type.isin({tipos})]"
+        )
+    if _mostrar():
+        print(f"cargar: '{ruta}' {len(gdf)} entidades | CRS: {_crs_corto(gdf.crs)}")
+    if len(gdf) == 0:
+        print(f"Aviso cargar: '{ruta}' no tiene entidades")
+    return gdf
+
+
+def _leer(
+    ruta: str | PathLike[str], capa: str | None = None, bbox: Any = None, crs: Any = None
+) -> gpd.GeoDataFrame:
+    """La lectura de `cargar`, sin su reporte ni el aviso de mezcla (ver `convertir_todo`)."""
     _exigir_archivo(ruta, carpeta_ok=True)
     _exigir_vectorial(ruta)
     if crs is not None:
@@ -242,6 +275,20 @@ def cargar(
             raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {capas}")
     with _traducir_avisos(), _traducir_errores(ruta), _libkml_sin_campo_id():
         gdf = gpd.read_file(ruta, layer=capa, bbox=bbox)
+    # la primera capa puede venir vacía (la carpeta raíz de un KML de Gaia). Un GPX
+    # no: siempre trae cinco y de elegir se encarga `cargar_gpx`
+    if (
+        capa is None
+        and bbox is None
+        and len(gdf) == 0
+        and not str(ruta).lower().endswith(".gpx")
+    ):
+        otra = next(iter(_capas_con_datos(ruta)), None)
+        if otra is not None:
+            print(
+                f"Aviso cargar: la primera capa de '{ruta}' está vacía; se lee '{otra}'"
+            )
+            return _leer(ruta, capa=otra, crs=crs)
     # el id del Placemark ("ID_00000") no es dato; sin esto un `Id` de ESRI
     # se leía como `Id2` porque chocaba con él
     gdf = gdf.drop(columns=[_CAMPO_ID_LIBKML], errors="ignore")
@@ -273,22 +320,86 @@ def cargar(
             "tampoco): hay que decir en qué sistema están las coordenadas.\n"
             "   Haz: cargar(ruta, crs=32613)"
         )
-    # Polygon con MultiPolygon es normal (un .shp no los distingue): solo se
-    # avisa si se mezclan FAMILIAS, y el filtro sugerido es el de la mayoritaria
-    familia = gdf.geom_type.dropna().str.replace("Multi", "", regex=False)
-    if familia.nunique() > 1:
-        mayor = familia.value_counts().index[0]
-        tipos = [mayor, "Multi" + mayor]
-        print(
-            f"Aviso cargar: '{ruta}' mezcla geometrías {sorted(set(gdf.geom_type.dropna()))}; "
-            "separa cada tipo en su capa.\n"
-            f"   Haz: gdf[gdf.geom_type.isin({tipos})]"
-        )
-    if _mostrar():
-        print(f"cargar: '{ruta}' {len(gdf)} entidades | CRS: {_crs_corto(gdf.crs)}")
-    if len(gdf) == 0:
-        print(f"Aviso cargar: '{ruta}' no tiene entidades")
     return gdf
+
+
+def _familias(gdf: gpd.GeoDataFrame) -> pd.Series:
+    """Tipo de cada geometría sin "Multi" (`Polygon` por `MultiPolygon`); nulo si no hay."""
+    return gdf.geom_type.str.replace("Multi", "", regex=False)
+
+
+_EXT_KML = (".kml", ".kmz")
+
+# Columna con la capa de origen en la lectura unida de un KML
+_CAMPO_CAPA = "__geophis_capa__"
+
+
+def _leer_kml_unido(
+    ruta: str | PathLike[str], capas: list[str], **kw: Any
+) -> pd.DataFrame:
+    """Todas las carpetas de un KML en una tabla, con su nombre en `_CAMPO_CAPA`.
+
+    LIBKML interpreta el archivo entero cada vez que se abre: leer carpeta por
+    carpeta un KML de Gaia con 107 tardó 88 s. Un VRT que las une sobre una sola
+    apertura (`shared`) tarda menos de 1 s.
+    """
+    import pyogrio
+
+    origen = escape(os.path.abspath(str(ruta)))
+    partes = "".join(
+        f'<OGRVRTLayer name={quoteattr(c)}><SrcDataSource shared="1">{origen}'
+        f"</SrcDataSource><SrcLayer>{escape(c)}</SrcLayer></OGRVRTLayer>"
+        for c in capas
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        vrt = os.path.join(tmp, "unido.vrt")
+        with open(vrt, "w", encoding="utf-8") as f:
+            f.write(
+                f'<OGRVRTDataSource><OGRVRTUnionLayer name="unido">{partes}'
+                f"<SourceLayerFieldName>{_CAMPO_CAPA}</SourceLayerFieldName>"
+                "<FieldStrategy>Union</FieldStrategy>"
+                "</OGRVRTUnionLayer></OGRVRTDataSource>"
+            )
+        with _traducir_avisos(), _traducir_errores(ruta), _libkml_sin_campo_id():
+            # sin `where` GDAL declara 0 entidades en la unión y pyogrio no lee ninguna
+            return pyogrio.read_dataframe(vrt, where=f'"{_CAMPO_CAPA}" IS NOT NULL', **kw)
+
+
+def _capas_con_datos(ruta: str | PathLike[str]) -> dict[str, int]:
+    """Capas con geometría que traen entidades, en el orden del archivo: `{nombre: n}`.
+
+    `n` es -1 si el formato no lo sabe sin recorrer el archivo (.osm.pbf). Con
+    una sola capa no cuenta nada y la da por buena. De un GPX salen solo
+    waypoints, routes y tracks: las otras dos son sus vértices.
+    """
+    import pyogrio
+
+    _exigir_archivo(ruta, carpeta_ok=True)
+    _exigir_vectorial(ruta)
+    ext = os.path.splitext(str(ruta))[1].lower()
+    with _traducir_avisos(), _traducir_errores(ruta):
+        lista = [(str(n), tipo) for n, tipo in pyogrio.list_layers(ruta)]
+    if ext == ".gpx":
+        lista = [c for c in lista if not c[0].endswith("_points")]
+    capas = [n for n, tipo in lista if tipo is not None]  # None: tabla sin geometría
+    if len(capas) <= 1:
+        return dict.fromkeys(capas, -1)
+    if ext in _EXT_KML and not _es_remota(ruta):
+        origen = _leer_kml_unido(ruta, capas, columns=[_CAMPO_CAPA], read_geometry=False)
+        conteo = origen[_CAMPO_CAPA].value_counts()
+        return {c: int(conteo[c]) for c in capas if c in conteo}
+    salida = {}
+    for c in capas:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # solo se cuenta; al leer ya avisan
+                info = pyogrio.read_info(ruta, layer=c, force_feature_count=ext == ".gpx")
+            n = int(info["features"])
+        except Exception:
+            n = -1  # ilegible: que falle su lector, con el motivo
+        if n:
+            salida[c] = n
+    return salida
 
 
 def _crs_corto(crs: Any) -> str:
@@ -775,7 +886,8 @@ def guardar(
     ----------
     gpx_como : None | "track" | "route"
         Normalmente no se pasa: el tipo GPX lo decide la geometría. Puntos ->
-        waypoints, líneas -> track, polígonos -> su contorno como track.
+        waypoints, líneas -> track, polígonos -> su contorno como track. Una
+        capa mixta va entera al mismo archivo.
         "route" escribe las líneas como rutas; úsalo solo si se piden rutas.
         Pasarlo con una capa sin líneas no hace nada y avisa.
     anchos : dict, solo .shp
@@ -833,6 +945,13 @@ def guardar(
 
     pedidos = anchos
     if ext == ".shp":
+        _exigir_una_familia(gdf, ruta)
+        con_z = gdf.geometry[gdf.geom_type.notna() & ~gdf.geometry.is_empty].has_z
+        if con_z.any() and not con_z.all():
+            print(
+                f"Aviso guardar: {int((~con_z).sum())} de {len(con_z)} entidades no traen "
+                "elevación y un .shp las guarda con 0; guarda en .gpkg para distinguirlas"
+            )
         _avisar_texto_largo(gdf)
         anchos = {**_decimales_dbf(gdf), **(anchos or {})}  # lo pedido manda
     if ext == ".shp" or anchos:
@@ -851,9 +970,13 @@ def guardar(
         return ruta
 
     if ext in _DRIVERS_GEO:
+        # geom_type y no `geometry.notna()`: geopandas avisa en inglés si hay vacías
+        de_origen = (gdf.geom_type.notna() & ~gdf.geometry.is_valid).to_numpy()
         gdf = _redondear_grados(_a_geografico(gdf, ext), decimales)
         opciones = {}
+        estricto = True
         if ext == ".gpx":
+            gdf = _partir_colecciones(gdf)
             # sin coordenada GDAL truena (punto nulo), escribe lat="nan" (punto
             # vacío) o un <trk> vacío (línea nula); mismo criterio que limpiar_vacias
             vacias = gdf.geometry.isna() | gdf.geometry.is_empty
@@ -883,10 +1006,11 @@ def guardar(
                 )
             if gpx_como in (None, "track"):
                 gdf = _lineas_a_track(gdf)
-            gdf = _a_esquema_gpx(_con_nombre(gdf, ruta))
-            _avisar_limites_gps(gdf, gpx_como)
+            else:
+                gdf = _multilineas_a_rutas(gdf)
+            _escribir_gpx(_con_nombre(gdf, ruta), ruta, gpx_como)
         elif ext in (".kml", ".kmz"):
-            _exigir_validas_kml(gdf)
+            estricto = _revisar_kml(gdf, de_origen)
             gdf = _enteros_a_int32(_con_nombre(gdf, ruta))  # LIBKML: `name` -> <name>
             # Document > Folder > Placemark, como Google Earth y ArcGIS; sin
             # FOLDER, LIBKML anida un Document por capa dentro de otro
@@ -896,10 +1020,10 @@ def guardar(
             # RFC 7946: sin miembro `crs` (siempre 4326) y anillos antihorarios.
             # 15 cifras: con 17 (GDAL) 59.0160510337 sale 59.016051033700002
             opciones = {"RFC7946": "YES", "SIGNIFICANT_FIGURES": 15}
-        with _libkml_sin_campo_id():
+        with _libkml_sin_campo_id(estricto):
             if ext == ".kmz":
                 _escribir_kmz(gdf, ruta, opciones)
-            else:
+            elif ext != ".gpx":
                 with _traducir_avisos(), _escribir_aparte(ruta) as tmp:
                     gdf.to_file(tmp, driver=_DRIVERS_GEO[ext], **opciones)
     else:
@@ -911,6 +1035,27 @@ def guardar(
     if _mostrar():
         print(f"guardar: '{ruta}' {len(gdf)} entidades")
     return ruta
+
+
+def _exigir_una_familia(gdf: gpd.GeoDataFrame, ruta: str | PathLike[str]) -> None:
+    """Falla si la capa mezcla puntos, líneas o polígonos: un .shp guarda un solo tipo.
+
+    GDAL toma el tipo de la primera entidad. Si es una línea, escribe los
+    polígonos que siguen como su contorno, sin error ni aviso.
+    """
+    familias = _familias(gdf).replace("LinearRing", "LineString").value_counts()
+    if len(familias) > 1 or "GeometryCollection" in familias:
+        mayor = familias.index[0]
+        pista = (
+            "separar_multipartes(gdf) parte las colecciones"
+            if "GeometryCollection" in familias
+            else f"gdf[gdf.geom_type.isin({[mayor, 'Multi' + mayor]})]"
+        )
+        raise ValueError(
+            f"'{ruta}' admite un solo tipo de geometría y la capa los mezcla "
+            f"{sorted(familias.index)}: separa cada tipo en su archivo o guarda en .gpkg.\n"
+            f"   Haz: convertir_todo(entrada, salida), o {pista}"
+        )
 
 
 def _guardar_tabla(
@@ -945,6 +1090,7 @@ _CAMPOS_GPX = {
     "wpt": ("name", "cmt", "desc", "src", "sym", "type", "ele", "time"),
     "trk": ("name", "cmt", "desc", "src", "type", "number"),
 }
+_NS_GPX = "http://www.topografix.com/GPX/1/1"
 # Nombres que traen cargar_waypoints (ELEVATION) y un KML (description).
 _ALIAS_GPX = {"elevation": "ele", "description": "desc"}
 
@@ -994,6 +1140,9 @@ _MOTIVOS_ES = {
 def _motivo_invalido(geom: BaseGeometry) -> str:
     """Por qué `geom` no es válida, en español: 'se cruza en (-104.96872, 20.39010)'."""
     texto = shapely.is_valid_reason(geom)
+    if geom.geom_type in ("LineString", "MultiLineString"):  # su único defecto posible
+        x, y = shapely.get_coordinates(geom)[0]
+        return f"una línea con todos sus puntos en el mismo lugar, ({x:.5f}, {y:.5f})"
     m = re.match(r"(.+?)\[([^\s\]]+) ([^\s\]]+)", texto)
     if not m:
         return _MOTIVOS_ES.get(texto, texto)
@@ -1002,22 +1151,49 @@ def _motivo_invalido(geom: BaseGeometry) -> str:
     return f"{_MOTIVOS_ES.get(m.group(1), m.group(1))} en ({x:.{d}f}, {y:.{d}f})"
 
 
-def _exigir_validas_kml(gdf: gpd.GeoDataFrame) -> None:
-    """Falla en español si hay geometrías inválidas: LIBKML no escribe ninguna.
+def _revisar_kml(gdf: gpd.GeoDataFrame, de_origen: np.ndarray) -> bool:
+    """True si LIBKML puede escribir `gdf` en modo estricto. Avisa de las defectuosas.
 
-    Sin esto GDAL soltaba el aviso de GEOS y luego "Cannot translate
-    feature", y el mismo cruce salía dos veces. Va tras redondear a 6
-    decimales, que puede cruzar una tira estrecha que antes era válida.
+    El modo estricto rechaza el archivo entero por un polígono inválido, y lo que
+    exporta Gaia los trae. Sin él se escriben tal cual, como en los demás formatos:
+    repararlos podría cambiar una superficie sin que nadie lo decida. Las líneas
+    inválidas las escribe también el estricto.
+
+    `de_origen` marca las que ya eran inválidas al llegar a `guardar`. Las demás
+    las causó redondear, que puede cruzar una tira estrecha.
     """
-    geoms = gdf.geometry
-    malas = geoms.index[geoms.notna() & ~geoms.is_valid]
-    if len(malas):
+    # el estricto también cuida esto, así que aquí se revisa siempre. Hasta 540
+    # GDAL da la vuelta a la longitud
+    xy = gdf.geometry.get_coordinates().to_numpy()
+    fuera = ~((np.abs(xy[:, 0]) <= 540) & (np.abs(xy[:, 1]) <= 90 + 1e-8))
+    if fuera.any():
+        x, y = xy[fuera][0]
         raise ValueError(
-            f"guardar: {len(malas)} de {len(gdf)} geometrías no son válidas (la "
-            f"primera es la entidad {malas[0]}: {_motivo_invalido(geoms[malas[0]])}); "
-            "KML y KMZ no las admiten. Corrígelas en el SIG o guarda en .gpkg.\n"
-            "   Haz: reparar_geometrias(gdf) antes de guardar"
+            f"guardar: hay {int(fuera.sum())} vértice(s) fuera del rango de longitud y "
+            f"latitud (el primero, {x:.6g}, {y:.6g}): la capa tiene mal asignado el CRS"
         )
+    geoms = gdf.geometry
+    malas = (gdf.geom_type.notna() & ~geoms.is_valid).to_numpy()
+    for cuales, causa in (
+        (
+            malas & de_origen,
+            "vienen defectuosas de origen: ya estaban así en los datos de entrada, no es por la conversión",
+        ),
+        (malas & ~de_origen, "quedaron defectuosas al pasar a grados y redondear"),
+    ):
+        if cuales.any():
+            k = int(np.flatnonzero(cuales)[0])
+            print(
+                f"Aviso guardar: {int(cuales.sum())} de {len(gdf)} geometrías {causa}; se "
+                f"guardan sin corregir (la primera es la entidad {gdf.index[k]}: "
+                f"{_motivo_invalido(geoms.iloc[k])}). Otro programa puede dibujarlas mal "
+                "o dar otra superficie.\n"
+                "   Haz: reparar_geometrias(gdf) antes de guardar"
+                + ("" if de_origen[k] else ", o decimales=9")
+            )
+    return not malas[
+        gdf.geom_type.isin(["Polygon", "MultiPolygon", "GeometryCollection"])
+    ].any()
 
 
 def _decimales_dbf(gdf: gpd.GeoDataFrame) -> dict[str, tuple[int, int]]:
@@ -1163,20 +1339,29 @@ def _texto_a_numero(s: pd.Series) -> pd.Series:
 
 
 @contextmanager
-def _libkml_sin_campo_id() -> Iterator[None]:
+def _libkml_sin_campo_id(estricto: bool = True) -> Iterator[None]:
     """LIBKML toma el campo `id` (sin mayúsculas) para el id del Placemark.
 
     Al escribir, un `Id` de ESRI se quedaba fuera del <Schema> y dentro de
     <SimpleData>: un KML que contradice su propio esquema. Al leer, salía
     como `Id2`. Con otro nombre, `Id` es un campo más.
+
+    `estricto=False` deja escribir polígonos inválidos (ver `_revisar_kml`).
     """
     import pyogrio
 
-    pyogrio.set_gdal_config_options({"LIBKML_ID_FIELD": _CAMPO_ID_LIBKML})
+    pyogrio.set_gdal_config_options(
+        {
+            "LIBKML_ID_FIELD": _CAMPO_ID_LIBKML,
+            "LIBKML_STRICT_COMPLIANCE": None if estricto else "FALSE",
+        }
+    )
     try:
         yield
     finally:
-        pyogrio.set_gdal_config_options({"LIBKML_ID_FIELD": None})
+        pyogrio.set_gdal_config_options(
+            {"LIBKML_ID_FIELD": None, "LIBKML_STRICT_COMPLIANCE": None}
+        )
 
 
 def _escribir_kmz(
@@ -1198,6 +1383,44 @@ def _escribir_kmz(
             zipfile.ZipFile(kmz, "w", zipfile.ZIP_DEFLATED) as z,
         ):
             z.write(kml, "doc.kml")
+
+
+def _escribir_gpx(
+    gdf: gpd.GeoDataFrame, ruta: str | PathLike[str], gpx_como: str | None
+) -> None:
+    """GPX con los puntos como waypoints y las líneas como tracks o rutas.
+
+    GDAL escribe un solo tipo por archivo y no añade otro a uno que ya existe. Si
+    hay de los dos, cada uno va a un GPX aparte y sus elementos se juntan en el
+    de los puntos: el esquema pide `wpt`, `rte` y `trk` en ese orden.
+    """
+    son_puntos = gdf.geom_type == "Point"
+    partes = [p for p in (gdf[son_puntos], gdf[~son_puntos]) if len(p)]
+    if len(partes) > 1:
+        # los campos del otro tipo: sin esto avisaría que descarta columnas sin datos
+        partes = [_sin_campos_vacios(p) for p in partes]
+    listas = []
+    for parte in partes:
+        parte = _a_esquema_gpx(parte)
+        _avisar_limites_gps(parte, gpx_como)
+        listas.append(parte)
+    with _traducir_avisos(), _escribir_aparte(ruta) as tmp:
+        listas[0].to_file(tmp, driver="GPX")
+        if len(listas) == 1:
+            return
+        with tempfile.TemporaryDirectory() as aparte:
+            lineas = os.path.join(aparte, "lineas.gpx")
+            listas[1].to_file(lineas, driver="GPX")
+            ET.register_namespace("", _NS_GPX)
+            arbol, otro = ET.parse(tmp), ET.parse(lineas)
+        raiz = arbol.getroot()
+        for etiqueta in ("rte", "trk"):
+            raiz.extend(otro.getroot().findall(f"{{{_NS_GPX}}}{etiqueta}"))
+        limites = raiz.find(f".//{{{_NS_GPX}}}bounds")
+        if limites is not None:  # traía solo los de los puntos
+            claves = ("minlon", "minlat", "maxlon", "maxlat")
+            limites.attrib.update(zip(claves, (f"{v:.15g}" for v in gdf.total_bounds)))
+        arbol.write(tmp, encoding="utf-8", xml_declaration=True)
 
 
 def _con_z(gdf: gpd.GeoDataFrame, campo: str) -> gpd.GeoDataFrame:
@@ -1334,16 +1557,230 @@ def convertir(
     `transformar(gdf) -> gdf` se aplica entre cargar y guardar: cambio de
     geometría, orden, filtro. La salida .csv/.xlsx lleva X/Y si son puntos
     (ver `guardar`). `gpx_como`: ver `guardar` (normalmente no se pasa).
+
+    Convierte UNA capa: sin `capa`, la primera con datos. Si el archivo trae
+    otras con datos, avisa cuáles se quedan fuera; para llevarlas todas,
+    `convertir_todo`. De .gpx a .gpx la copia sin pasar por una tabla, que no
+    tiene dónde llevar la hora de cada punto.
     """
+    if capa is None and not (x or y):
+        con_datos = _capas_con_datos(entrada)
+        if len(con_datos) > 1:
+            capa, *otras = con_datos
+            nombres = [f"{c} ({con_datos[c]})" if con_datos[c] > 0 else c for c in otras]
+            resto = f" y {len(nombres) - 5} más" if len(nombres) > 5 else ""
+            print(
+                f"Aviso convertir: solo se convierte la capa '{capa}' de '{entrada}'; "
+                f"quedan fuera otras con datos: {', '.join(nombres[:5])}{resto}.\n"
+                "   Haz: convertir_todo(entrada, salida), o elige una con capa="
+            )
+    if transformar is None and gpx_como is None and _gpx_a_gpx(entrada, salida, capa):
+        return _copiar_gpx(entrada, salida, capa)
     if x or y:
         gdf = cargar_puntos(entrada, x or "x", y or "y", epsg=crs)
     elif str(entrada).lower().endswith(".gpx"):
         gdf = cargar_gpx(entrada, capa)
+        if len(gdf) == 0:
+            raise ValueError(f"'{entrada}' no tiene puntos ni líneas que convertir")
     else:
         gdf = cargar(entrada, capa=capa, crs=crs)
     if transformar is not None:
         gdf = transformar(gdf)
     return guardar(gdf, salida, gpx_como=gpx_como)
+
+
+_CAPAS_GPX = {"waypoints": "wpt", "routes": "rte", "tracks": "trk"}
+
+
+def _gpx_a_gpx(entrada: Any, salida: Any, capa: str | None) -> bool:
+    """True si la conversión es una copia de GPX (entera o de una de sus tres capas)."""
+    ambas = all(str(r).lower().endswith(".gpx") for r in (entrada, salida))
+    return ambas and (capa is None or capa in _CAPAS_GPX) and not _es_remota(entrada)
+
+
+def _copiar_gpx(
+    entrada: str | PathLike[str], salida: str | PathLike[str], capa: str | None
+) -> str | PathLike[str]:
+    """Copia un GPX, entero o solo `capa`, con todo lo que trae cada punto.
+
+    Por una tabla se perdían la hora de cada punto, las extensiones y que una
+    ruta es ruta. Con una sola capa con datos la copia es idéntica, byte a byte.
+    """
+    con_datos = _capas_con_datos(entrada)
+    if not con_datos or (capa is not None and capa not in con_datos):
+        raise ValueError(f"'{entrada}' no tiene puntos ni líneas que convertir")
+    _exigir_salida(salida, [".gpx"], "capa")
+    os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
+    with _escribir_aparte(salida) as tmp:
+        if capa is None or len(con_datos) == 1:
+            shutil.copyfile(entrada, tmp)
+        else:
+            for _, (prefijo, uri) in ET.iterparse(entrada, events=["start-ns"]):
+                if not re.fullmatch(r"ns\d+", prefijo):  # reservados por ElementTree
+                    ET.register_namespace(prefijo, uri)
+            arbol = ET.parse(entrada)
+            # el de GPX va sin prefijo: hay GPS que no leen <ns0:gpx>. Al final, porque
+            # Gaia declara otro espacio sin prefijo dentro de <extensions>
+            espacio = re.match(r"{(.*)}", arbol.getroot().tag)
+            if espacio:
+                ET.register_namespace("", espacio[1])
+            fuera = set(_CAPAS_GPX.values()) - {_CAPAS_GPX[capa]}
+            for padre in (arbol.getroot(), *arbol.getroot().findall("{*}metadata")):
+                for hijo in list(padre):
+                    # bounds es opcional y sería el de todas las capas
+                    if hijo.tag.rsplit("}", 1)[-1] in fuera | {"bounds"}:
+                        padre.remove(hijo)
+            arbol.write(tmp, encoding="utf-8", xml_declaration=True)
+    if _mostrar():
+        print(f"convertir: '{salida}' copiado de '{entrada}' ({capa or 'todo'})")
+    return salida
+
+
+# Sufijo del archivo de cada tipo en `convertir_todo`.
+_SUFIJOS = {"Point": "puntos", "LineString": "lineas", "Polygon": "poligonos"}
+
+
+def convertir_todo(
+    entrada: str | PathLike[str],
+    salida: str | PathLike[str],
+    capa: str | None = None,
+    crs: Any = None,
+) -> list[str]:
+    """Convierte TODO lo que trae un archivo, en un archivo por tipo de geometría.
+
+        geo.convertir_todo("gaia.gpx", "gaia.shp")
+        # ["gaia_puntos.shp", "gaia_lineas.shp"]
+
+    Para lo que exporta un GPS o Google Earth: un GPX con waypoints, rutas y
+    tracks, o un KML con carpetas y tipos mezclados. Un .shp guarda un solo
+    tipo, y `convertir` lee una sola capa.
+
+    Une las capas con datos, separa puntos, líneas y polígonos y escribe cada
+    tipo con `guardar` en `<salida>_puntos`, `_lineas` y `_poligonos`. Con un
+    solo tipo, o si la salida es .gpx (que sí los mezcla), escribe un solo
+    archivo, `salida`. Si se unen varias capas, la columna `CAPA` dice de cuál
+    vino cada fila (`CAPA_ORIG` si ya hay una `CAPA`); los campos que una capa
+    no tiene quedan vacíos. Una capa en otro CRS pasa al de la primera. Las
+    tablas sin geometría de un .gpkg no se convierten.
+
+    `capa` limita a una; `crs` es el que el archivo no trae, como en `cargar`.
+
+    Una colección (`GeometryCollection`) se parte y cada pieza va a su tipo con
+    los mismos atributos: puede salir más de una fila por entidad. Una entidad
+    sin geometría no tiene tipo: se descarta con aviso. Un área que el GPX trae
+    como track cerrado sale como línea, porque un recorrido que vuelve a su
+    inicio se ve igual; para cerrarla, `linea_a_poligono`.
+
+    Devuelve la lista de rutas escritas.
+    """
+    _exigir_salida(salida, _EXT_VECTOR | _EXT_TABLA | set(_DRIVERS_GEO), "capa")
+    if _gpx_a_gpx(entrada, salida, capa):
+        return [str(_copiar_gpx(entrada, salida, capa))]
+    partes = _leer_capas(entrada, capa, crs)
+    if not partes:
+        raise ValueError(f"'{entrada}' no tiene entidades que convertir")
+    a_gpx = str(salida).lower().endswith(".gpx")
+    if len(partes) > 1 and not a_gpx:  # GPX no guarda campos propios
+        usados = {str(c).upper() for g in partes.values() for c in g.columns}
+        campo = "CAPA_ORIG" if "CAPA" in usados else "CAPA"
+        partes = {c: g.assign(**{campo: c}) for c, g in partes.items()}
+
+    por_tipo: dict[str, list[gpd.GeoDataFrame]] = {}
+    sin_geometria = 0
+    for gdf in partes.values():
+        gdf = _partir_colecciones(gdf)
+        familias = _familias(gdf).replace("LinearRing", "LineString")
+        sin_geometria += int(familias.isna().sum())
+        for familia, filas in gdf.groupby(familias):
+            por_tipo.setdefault(str(familia), []).append(filas)
+    if sin_geometria:
+        print(
+            f"Aviso convertir_todo: {sin_geometria} entidad(es) de '{entrada}' sin "
+            "geometría; se descartan"
+        )
+    raros = sorted(set(por_tipo) - set(_SUFIJOS))
+    if raros or not por_tipo:
+        raise ValueError(
+            f"'{entrada}' trae {raros or 'solo entidades sin geometría'}; se convierten "
+            "puntos, líneas y polígonos"
+        )
+
+    if a_gpx:  # GPX sí mezcla tipos: todo en un archivo
+        todo = [g for grupo in por_tipo.values() for g in grupo]
+        return [str(guardar(pd.concat(todo, ignore_index=True), salida))]
+
+    base, ext = os.path.splitext(str(salida))
+    rutas = []
+    for familia, sufijo in _SUFIJOS.items():
+        if familia not in por_tipo:
+            continue
+        gdf = pd.concat(por_tipo[familia], ignore_index=True)
+        # un .shp tampoco mezcla Point con MultiPoint (línea y polígono sí)
+        if ext.lower() == ".shp" and set(gdf.geom_type) == {"Point", "MultiPoint"}:
+            gdf[gdf.geometry.name] = [
+                MultiPoint([g]) if g.geom_type == "Point" else g for g in gdf.geometry
+            ]
+        ruta = str(salida) if len(por_tipo) == 1 else f"{base}_{sufijo}{ext}"
+        guardar(gdf, ruta)
+        rutas.append(ruta)
+    return rutas
+
+
+def _leer_capas(
+    ruta: str | PathLike[str], capa: str | None, crs: Any
+) -> dict[str | None, gpd.GeoDataFrame]:
+    """`{capa: GeoDataFrame}` de las que traen datos, todas en el CRS de la primera."""
+    # sin ninguna se lee a secas: `_leer` dice si es una tabla (CSV con X/Y)
+    capas = [capa] if capa is not None else list(_capas_con_datos(ruta)) or [None]
+    ext = os.path.splitext(str(ruta))[1].lower()
+    if len(capas) > 1 and ext in _EXT_KML and not _es_remota(ruta):
+        unido = _leer_kml_unido(ruta, capas).drop(
+            columns=_CAMPO_ID_LIBKML, errors="ignore"
+        )
+        grupos = dict(iter(unido.groupby(_CAMPO_CAPA)))
+        partes = {}
+        for c in capas:
+            g = grupos[c].drop(columns=_CAMPO_CAPA).reset_index(drop=True)
+            # la unión pone a cada carpeta los campos de las demás
+            partes[c] = _limpiar_kml(_sin_campos_vacios(g))
+    elif ext == ".gpx":
+        partes = {c: _sin_campos_vacios(_callado(cargar_gpx)(ruta, c)) for c in capas}
+    else:
+        partes = {c: _leer(ruta, c, crs=crs) for c in capas}
+    partes = {c: g for c, g in partes.items() if len(g)}
+    if not partes:
+        return {}
+    primera = next(iter(partes.values()))
+    # `name` de las rutas y `NAME` de los tracks son el mismo campo, y un .shp no
+    # distingue mayúsculas: manda la primera forma que aparezca
+    formas: dict[str, str] = {}
+    salida = {}
+    for c, g in partes.items():
+        g = g.rename_geometry("geometry") if g.geometry.name != "geometry" else g
+        propias = {str(k).upper() for k in g.columns}
+        if len(propias) == len(g.columns):  # si la capa ya trae `a` y `A`, se respeta
+            g = g.rename(columns={k: formas.setdefault(str(k).upper(), k) for k in g})
+        salida[c] = g if g.crs == primera.crs else g.to_crs(primera.crs)
+    return salida
+
+
+def _sin_campos_vacios(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Quita los campos sin ningún dato: GPX y KML declaran su esquema entero siempre."""
+    vacios = [c for c in gdf.columns if c != gdf.geometry.name and gdf[c].isna().all()]
+    return gdf.drop(columns=vacios)
+
+
+def _partir_colecciones(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Parte solo las GeometryCollection (también anidadas); el resto queda igual."""
+    # `explode` tira las vacías sin decirlo: sin geometría, las cuenta quien llama
+    vacias = (gdf.geom_type == "GeometryCollection") & gdf.geometry.is_empty
+    if vacias.any():
+        gdf = gdf.copy()
+        gdf.loc[vacias, gdf.geometry.name] = None
+    while (coleccion := gdf.geom_type == "GeometryCollection").any():
+        gdf = pd.concat([gdf[~coleccion], gdf[coleccion].explode(index_parts=False)])
+        gdf = gdf.sort_index(kind="stable").reset_index(drop=True)
+    return gdf
 
 
 def cargar_gpx(ruta: str | PathLike[str], capa: str | None = None) -> gpd.GeoDataFrame:
@@ -1353,46 +1790,66 @@ def cargar_gpx(ruta: str | PathLike[str], capa: str | None = None) -> gpd.GeoDat
     track_points) y `cargar` lee la primera aunque esté vacía: un GPX de solo
     tracks sale sin entidades. Aquí, sin `capa`, se lee la primera que trae
     datos (waypoints > routes > tracks). Waypoints van por `cargar_waypoints`
-    y tracks por `cargar_tracks`, con fecha y hora legibles; el resto, por
-    `cargar`. Es lo que usa `convertir` con un .gpx de entrada.
+    y tracks por `cargar_tracks`, con fecha y hora legibles; las rutas traen todos
+    sus campos. Rutas y tracks llevan la elevación en la Z. Es lo que usa
+    `convertir` con un .gpx de entrada.
 
         pts = geo.cargar_gpx("campo.gpx")                 # la capa con datos
         trk = geo.cargar_gpx("campo.gpx", capa="tracks")
 
     ponytail: un GPX con waypoints Y tracks devuelve solo los waypoints; pasa
-    `capa=` para el otro. Routes no tiene tabla limpia: no la exporta el GPS aquí.
+    `capa=` para el otro, o usa `convertir_todo`.
     """
     if capa is None:
-        capa = _capa_gpx_con_datos(ruta)
+        capa = next(iter(_capas_con_datos(ruta)), None)
     if capa == "waypoints":
         return cargar_waypoints(ruta)
+    if capa == "routes":
+        return _cargar_rutas(ruta)
     if capa == "tracks":
         return cargar_tracks(ruta)
     return cargar(ruta, capa=capa)
 
 
-def _capa_gpx_con_datos(ruta: str | PathLike[str]) -> str | None:
-    """Primera capa GPX (waypoints > routes > tracks) que trae entidades.
+def _linea_gps(puntos: gpd.GeoDataFrame) -> LineString:
+    """Línea de los vértices de una ruta o tramo, con su elevación si la traen TODOS.
 
-    ponytail: si un GPX mezclara waypoints y tracks devuelve solo el primero;
-    en ese caso pasa `capa=` explícito. No ha pasado con los archivos reales.
+    Con alguno sin <ele> va en 2D: no hay un valor honesto que poner ahí.
     """
-    import pyogrio  # ya viene con geopandas
+    coords = puntos.geometry.get_coordinates().to_numpy()
+    if "ele" in puntos.columns and puntos["ele"].notna().all():
+        coords = np.column_stack([coords, puntos["ele"].to_numpy(dtype=float)])
+    return LineString(coords)
 
-    for capa in ("waypoints", "routes", "tracks"):
-        try:
-            # solo el conteo: leer la capa entera para contarla es un track de
-            # miles de puntos por nada
-            if (
-                pyogrio.read_info(ruta, layer=capa, force_feature_count=True)["features"]
-                > 0
-            ):
-                return capa
-        except Exception:
-            # GDAL no puede leerla (un <trkseg> de un punto, p. ej.): se devuelve
-            # para que su lector dedicado falle con el motivo, no en silencio
-            return capa
-    return None
+
+def _cargar_rutas(ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
+    """Las rutas de un GPX con todos sus campos y la elevación de sus puntos.
+
+    La línea se arma desde `route_points`: con la capa `routes`, GDAL no da la
+    elevación y una ruta de un solo punto hace fallar el archivo entero.
+    """
+    _exigir_archivo(ruta)
+    with _traducir_avisos(), _traducir_errores(ruta):
+        meta = gpd.read_file(ruta, layer="routes", ignore_geometry=True)
+        pts = gpd.read_file(ruta, layer="route_points")
+    pts = pts.sort_values(["route_fid", "route_point_id"])
+    lineas = {
+        int(fid): _linea_gps(sub) for fid, sub in pts.groupby("route_fid") if len(sub) > 1
+    }
+    if len(lineas) < len(meta):
+        print(
+            f"Aviso cargar_gpx: {len(meta) - len(lineas)} ruta(s) con menos de dos puntos "
+            f"en '{ruta}'; no son una línea y se omiten"
+        )
+    # `route_fid` es la posición de la ruta en la capa `routes`
+    salida = gpd.GeoDataFrame(
+        meta.iloc[list(lineas)].reset_index(drop=True),
+        geometry=list(lineas.values()),
+        crs=pts.crs,
+    )
+    if _mostrar():
+        print(f"cargar_gpx: '{ruta}' {len(salida)} rutas")
+    return salida
 
 
 def _a_geografico(gdf: gpd.GeoDataFrame, ext: str) -> gpd.GeoDataFrame:
@@ -1432,12 +1889,15 @@ def _redondear_grados(gdf: gpd.GeoDataFrame, decimales: int | None) -> gpd.GeoDa
 
 def _poligono_a_borde(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """GPX no admite polígonos; exporta su contorno como línea."""
-    if set(gdf.geom_type) & {"Polygon", "MultiPolygon"}:
+    poligonos = gdf.geom_type.isin(["Polygon", "MultiPolygon"])
+    if poligonos.any():
         print("Aviso guardar: GPX no admite polígonos; se exporta su contorno como línea")
         gdf = gdf.copy()
         # por nombre real: con el literal y la columna activa llamada distinto, se
         # añadiría una columna "geometry" y se exportaría el polígono original
-        gdf[gdf.geometry.name] = gdf.boundary
+        # solo a los polígonos: el contorno de una línea son sus extremos, y el de
+        # una cerrada, nada
+        gdf.loc[poligonos, gdf.geometry.name] = gdf.geometry[poligonos].boundary
     return gdf
 
 
@@ -1492,24 +1952,18 @@ def cargar_waypoints(ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
 def cargar_tracks(ruta: str | PathLike[str], utc_offset: int = -6) -> gpd.GeoDataFrame:
     """Carga los tracks de un GPX en una tabla de atributos limpia, una linea por tramo.
 
-    Una línea por tramo (<trkseg>). Columnas: NAME, LAYER (constante
-    'Tracklog'), gpxx_DisplayColor (el SHP lo recorta a 'gpxx_Displ'),
+    Una línea por tramo (<trkseg>), con la elevación en la Z si la traen todos sus
+    puntos; uno de un solo punto se omite con aviso. Columnas: NAME, LAYER
+    (constante 'Tracklog'), gpxx_DisplayColor (el SHP lo recorta a 'gpxx_Displ'),
     START_TIME, END_TIME. Los tiempos salen del primer/último punto del tramo,
     convertidos a hora local (`utc_offset`, por defecto -6 = UTC-6) y con
     formato español.
     """
     _exigir_archivo(ruta)
     with _traducir_avisos(), _traducir_errores(ruta):
-        try:
-            meta = gpd.read_file(ruta, layer="tracks")
-        except Exception as e:
-            # GDAL no puede armar la geometria si un <trkseg> trae 1 solo punto
-            if "point array" in str(e):
-                raise ValueError(
-                    f"'{ruta}' tiene un tramo de un solo punto y no se puede leer; "
-                    "borra ese tramo en el GPS o edita el GPX"
-                ) from e
-            raise
+        # sin geometría: un <trkseg> de un punto haría fallar la capa entera, y las
+        # líneas se arman abajo desde los puntos
+        meta = gpd.read_file(ruta, layer="tracks", ignore_geometry=True)
         pts = gpd.read_file(ruta, layer="track_points")
     pts = pts.sort_values(["track_fid", "track_seg_id", "track_seg_point_id"])
     if "time" in pts.columns:
@@ -1521,10 +1975,11 @@ def cargar_tracks(ruta: str | PathLike[str], utc_offset: int = -6) -> gpd.GeoDat
     pts = pts.assign(_t=t_local.to_numpy())
 
     filas = []
+    cortos = 0
     for (fid, _seg), sub in pts.groupby(["track_fid", "track_seg_id"], sort=True):
-        coords = sub.geometry.get_coordinates().to_numpy()
-        if len(coords) < 2:
-            continue  # ponytail: un tramo de 1 punto no es línea, se salta
+        if len(sub) < 2:
+            cortos += 1  # un punto no es una línea
+            continue
         # `track_fid` es la POSICION de la pista en la capa `tracks`, no una
         # etiqueta, y viene de una capa distinta (`track_points`). Si las dos no
         # cuadran, `iloc` lanza un IndexError pelado que no menciona el GPX.
@@ -1545,8 +2000,13 @@ def cargar_tracks(ruta: str | PathLike[str], utc_offset: int = -6) -> gpd.GeoDat
                 "gpxx_DisplayColor": color.group(1) if color else None,
                 "START_TIME": _fmt_hora_es(sub["_t"].iloc[0]),
                 "END_TIME": _fmt_hora_es(sub["_t"].iloc[-1]),
-                "geometry": LineString(coords),
+                "geometry": _linea_gps(sub),
             }
+        )
+    if cortos:
+        print(
+            f"Aviso cargar_tracks: {cortos} tramo(s) de un solo punto en '{ruta}'; no son "
+            "una línea y se omiten"
         )
     # sin tramos válidos: capa vacía CON columna geometry, para que guardar no truene
     salida = gpd.GeoDataFrame(filas if filas else {"geometry": []}, crs=pts.crs)
@@ -1673,6 +2133,18 @@ def _avisar_limites_gps(gdf: gpd.GeoDataFrame, gpx_como: str | None) -> None:
             f"{_MAX_WAYPOINTS} por archivo.\n"
             "   Haz: parte la capa en varios GPX si va a un GPS."
         )
+
+
+def _multilineas_a_rutas(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Separa cada MultiLineString en una fila por parte: un <rte> no tiene tramos.
+
+    Sin esto GDAL escribía un track aunque se pidieran rutas, o fallaba si la
+    capa traía también líneas simples.
+    """
+    partes = gdf.explode(index_parts=False).reset_index(drop=True)
+    if len(partes) > len(gdf):
+        print("Aviso guardar: una ruta GPX no tiene partes; se exporta una por parte")
+    return partes
 
 
 def _lineas_a_track(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -1959,8 +2431,9 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
          "campos": ["CLAVE", "SUP_HA"], "tipos": ["Polygon"],
          "crs": "EPSG:32613", "epsg": 32613, "n": 14}
 
+    - `capa`: la leída; si no se pide, la primera con datos.
     - `capas`: las del archivo si hay más de una; [] si hay una sola. En GPX
-      siempre [] y `capa` es la primera con datos (como `cargar_gpx`).
+      solo cuentan waypoints, routes y tracks con datos: siempre declara cinco.
     - `tipos`: familias sin "Multi" (`Point`, `LineString`, `Polygon`), o
       None si la capa está vacía. KML y capas mixtas no declaran el tipo y se
       leen SOLO las geometrías; un tipo sin familia (`GeometryCollection`)
@@ -1993,10 +2466,13 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     with _traducir_avisos(), _traducir_errores(ruta):
         nombres = [str(n) for n in gpd.list_layers(ruta)["name"]]
     if ext == ".gpx":
-        capas: list[str] = []
-        capa = capa or _capa_gpx_con_datos(ruta)
+        con_datos = list(_capas_con_datos(ruta))
+        capas = con_datos if len(con_datos) > 1 else []
+        capa = capa or next(iter(con_datos), None)
     else:
         capas = nombres if len(nombres) > 1 else []
+        if capa is None and capas:  # la primera con datos, como `cargar`
+            capa = next(iter(_capas_con_datos(ruta)), None)
         capa = capa or (nombres[0] if nombres else None)
     if capa is not None and capa not in nombres:
         raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {nombres}")
@@ -2016,7 +2492,8 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         # El esquema de LIBKML trae id, timestamp, tessellate... y la tabla de
         # ArcGIS como un solo texto; los campos son los que da `cargar`.
         # LIBKML ya parsea el KML entero para read_info: leerlo cuesta igual.
-        geoms = _callado(cargar)(ruta, capa=capa)
+        # _leer y no cargar: los tipos mezclados ya van en `tipos`, sin aviso
+        geoms = _leer(ruta, capa=capa)
         campos = [str(c) for c in geoms.columns if c != geoms.geometry.name]
     crs = CRS.from_user_input(info["crs"]) if info["crs"] else None
     limites = info.get("total_bounds")

@@ -233,8 +233,8 @@ def test_linea_a_poligono_pocos_vertices_falla(gdf):
         geo.linea_a_poligono(gdf(buena, corta, corta))
 
 
-def test_linea_a_poligono_en_mono_avisa_y_kml_falla_en_espanol(gdf, tmp_path, capsys):
-    """Ruta que se cruza: .shp la escribía callada y KML volcaba la entidad en inglés."""
+def test_linea_a_poligono_en_mono_avisa_y_kml_lo_escribe(gdf, tmp_path, capsys):
+    """Ruta que se cruza: .shp la escribía callada y KML rechazaba el archivo entero."""
     buena = LineString([(500000, 2300000), (500100, 2300000), (500100, 2300100)])
     mono = LineString(
         [(500000, 2300000), (500100, 2300100), (500100, 2300000), (500000, 2300100)]
@@ -246,13 +246,11 @@ def test_linea_a_poligono_en_mono_avisa_y_kml_falla_en_espanol(gdf, tmp_path, ca
         in aviso
     )
     assert "Self-intersection" not in aviso
-    with pytest.raises(
-        ValueError,
-        match=r"(?s)1 de 2 geometrías no son válidas.*se cruza en \(.*Haz: reparar",
-    ):
-        geo.guardar(r, tmp_path / "x.kml")
-    # el aviso de GEOS ya no repite el cruce: guardar corta antes de GDAL
-    assert "cerca del punto" not in capsys.readouterr().out
+    geo.guardar(r, tmp_path / "x.kml")
+    aviso = capsys.readouterr().out
+    assert "1 de 2 geometrías vienen defectuosas de origen" in aviso
+    assert "cerca del punto" not in aviso  # GEOS no repite el cruce
+    assert len(geo.cargar(tmp_path / "x.kml")) == 2
     geo.guardar(geo.reparar_geometrias(r), tmp_path / "x.kml")
 
 

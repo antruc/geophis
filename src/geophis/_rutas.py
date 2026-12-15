@@ -67,7 +67,12 @@ _ERRORES_ES = {
         ValueError,
         "'{ruta}' admite un solo tipo de geometría y la capa los mezcla: separa "
         "cada tipo en su archivo o guarda en .gpkg.\n"
-        "   Haz: gdf[gdf.geom_type == 'Polygon']",
+        "   Haz: separar_multipartes(gdf), si mezcla puntos y multipuntos",
+    ),
+    "point array must contain": (
+        ValueError,
+        "'{ruta}' tiene una línea de un solo punto y no se puede leer.\n"
+        "   Haz: en un GPX, cargar_gpx(ruta, capa='tracks'), que omite solo ese tramo",
     ),
     "No such file or directory": (FileNotFoundError, "no existe el archivo '{ruta}'"),
     # ponytail: un GeoTIFF que llena el disco da "Write error at scanline" de

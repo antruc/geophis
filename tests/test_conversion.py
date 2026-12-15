@@ -9,8 +9,9 @@ import os
 
 import geopandas as gpd
 import pandas as pd
+import pyogrio
 import pytest
-from shapely.geometry import LineString, MultiPoint, Point
+from shapely.geometry import GeometryCollection, LineString, MultiPoint, Point, Polygon
 
 import geophis as geo
 
@@ -255,3 +256,161 @@ def test_cargar_puntos_orden_estable(tmp_path):
         ValueError, match=r"cargar_puntos: la columna 'k' mezcla números y texto"
     ):
         geo.cargar_puntos(mezcla, epsg=32613, orden="k")
+
+
+_WPT = '<wpt lat="20" lon="-105"><name>w</name></wpt>'
+_RTE = (
+    '<rte><name>r</name><rtept lat="20" lon="-105"/><rtept lat="20.1" lon="-105"/></rte>'
+)
+_TRK = (
+    '<trk><name>t</name><trkseg><trkpt lat="20" lon="-105"/>'
+    '<trkpt lat="20.1" lon="-105"/></trkseg></trk>'
+)
+
+
+def _gpx(ruta, cuerpo):
+    ruta.write_text(
+        '<gpx version="1.1" creator="GaiaGPS" xmlns="http://www.topografix.com/GPX/1/1">'
+        f"{cuerpo}</gpx>",
+        encoding="utf-8",
+    )
+    return ruta
+
+
+def test_convertir_todo_gpx_mixto(tmp_path):
+    gpx = _gpx(tmp_path / "gaia.gpx", _WPT + _RTE + _TRK)
+    rutas = geo.convertir_todo(gpx, tmp_path / "s.shp")
+    assert [os.path.basename(r) for r in rutas] == ["s_puntos.shp", "s_lineas.shp"]
+    assert len(geo.cargar(rutas[0])) == 1
+    lineas = geo.cargar(rutas[1])
+    assert list(lineas["CAPA"]) == ["routes", "tracks"]
+    # `name` de la ruta y `NAME` del track caen en un solo campo
+    assert [list(lineas[c]) for c in lineas.columns if c.upper() == "NAME"] == [
+        ["r", "t"]
+    ]
+
+
+def test_convertir_avisa_de_las_capas_que_deja_fuera(tmp_path, capsys):
+    geo.convertir(_gpx(tmp_path / "a.gpx", _WPT + _TRK), tmp_path / "a.shp")
+    assert "quedan fuera otras con datos: tracks (1)" in capsys.readouterr().out
+    geo.convertir(_gpx(tmp_path / "b.gpx", _TRK), tmp_path / "b.shp")
+    geo.convertir(tmp_path / "a.gpx", tmp_path / "c.shp", capa="tracks")
+    assert "quedan fuera" not in capsys.readouterr().out
+
+
+def _kml(ruta, *carpetas):
+    cuerpo = "".join(
+        f"<Folder><name>{nombre}</name>"
+        + "".join(f"<Placemark><name>{nombre}</name>{g}</Placemark>" for g in geoms)
+        + "</Folder>"
+        for nombre, geoms in carpetas
+    )
+    ruta.write_text(
+        f'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>{cuerpo}</Document></kml>',
+        encoding="utf-8",
+    )
+    return ruta
+
+
+_P = "<Point><coordinates>-105,20</coordinates></Point>"
+_L = "<LineString><coordinates>-105,20 -105.1,20.1</coordinates></LineString>"
+_A = (
+    "<Polygon><outerBoundaryIs><LinearRing><coordinates>-105,20 -105.1,20 "
+    "-105.1,20.1 -105,20</coordinates></LinearRing></outerBoundaryIs></Polygon>"
+)
+
+
+def test_kml_con_la_primera_carpeta_vacia(tmp_path, capsys):
+    kml = _kml(
+        tmp_path / "g.kml",
+        ("vacía", []),
+        ("A &amp; B", [_P, _L]),
+        ("ñ", [_A, f"<MultiGeometry>{_P}{_L}</MultiGeometry>"]),
+    )
+    assert len(geo.cargar(kml)) == 2
+    assert "está vacía; se lee 'A & B'" in capsys.readouterr().out
+    assert geo.leer_cabecera(kml)["capa"] == "A & B"
+    assert "mezcla" not in capsys.readouterr().out  # ya lo dice en `tipos`
+
+    rutas = geo.convertir_todo(kml, tmp_path / "g.shp")
+    assert "mezcla" not in capsys.readouterr().out  # se separa: no hay nada que avisar
+    capas = {os.path.basename(r): list(geo.cargar(r)["CAPA"]) for r in rutas}
+    assert capas == {
+        "g_puntos.shp": ["A & B", "ñ"],  # la colección se parte entre los dos
+        "g_lineas.shp": ["A & B", "ñ"],
+        "g_poligonos.shp": ["ñ"],
+    }
+
+
+def test_convertir_todo_un_tipo_nulas_y_multipuntos(tmp_path, gdf, capsys):
+    origen = tmp_path / "p.geojson"
+    multi = MultiPoint([(300000, 2600000), (300100, 2600100)])
+    gdf(_PUNTO_UTM, multi, None, GeometryCollection(), CAPA=list("abcd")).to_crs(
+        4326
+    ).to_file(origen)
+    rutas = geo.convertir_todo(origen, tmp_path / "p.shp")
+    assert rutas == [str(tmp_path / "p.shp")]  # un solo tipo: sin sufijo
+    assert list(geo.cargar(rutas[0])["CAPA"]) == ["a", "b"]
+    assert "2 entidad(es)" in capsys.readouterr().out
+
+
+def test_convertir_todo_capas_en_otro_crs(tmp_path, gdf):
+    gpkg = tmp_path / "v.gpkg"
+    gdf(_PUNTO_UTM, CAPA=["x"]).to_file(gpkg, layer="uno")
+    gdf(_PUNTO_UTM).to_crs(4326).to_file(gpkg, layer="dos")
+    (ruta,) = geo.convertir_todo(gpkg, tmp_path / "v.shp")
+    r = geo.cargar(ruta)
+    assert list(r["CAPA_ORIG"]) == ["uno", "dos"] and r.crs.to_epsg() == 32613
+    assert r.geometry.iloc[1].distance(_PUNTO_UTM) < 0.01
+
+
+def test_shp_no_convierte_poligonos_en_lineas(tmp_path, gdf, cuadrado):
+    # con la línea primero, GDAL escribía el polígono como su contorno, sin error
+    with pytest.raises(ValueError, match="mezcla.*LineString.*Polygon"):
+        geo.guardar(gdf(_LINEA_UTM, cuadrado()), tmp_path / "m.shp")
+    assert not (tmp_path / "m.shp").exists()
+
+
+def test_convertir_todo_tabla_xy_dice_que_es_una_tabla(tmp_path):
+    # decía "no tiene entidades", y el CSV sí las tiene
+    csv = tmp_path / "p.csv"
+    csv.write_text("x,y\n1,2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="es una tabla"):
+        geo.convertir_todo(csv, tmp_path / "p.shp")
+
+
+@pytest.mark.parametrize("ext", ["kml", "kmz"])
+def test_kml_escribe_las_defectuosas_de_origen_y_avisa(tmp_path, gdf, capsys, ext):
+    """Una sola bloqueaba el archivo entero, y lo que exporta Gaia las trae."""
+    quieta = LineString([(-105, 20)] * 4)
+    mono = Polygon([(-105, 20), (-104, 21), (-104, 20), (-105, 21)])
+    buena = Polygon([(-105, 20), (-104, 20), (-104, 21)])
+    ruta = geo.guardar(gdf(quieta, mono, buena, crs=4326), tmp_path / f"d.{ext}")
+    aviso = capsys.readouterr().out
+    assert "2 de 3 geometrías vienen defectuosas de origen" in aviso
+    assert "todos sus puntos en el mismo lugar" in aviso and "redondear" not in aviso
+    leida = geo.cargar(ruta)
+    assert [len(g.exterior.coords) for g in leida.geometry[1:]] == [5, 4]
+    # el modo estricto vuelve a su sitio para quien use GDAL después
+    assert pyogrio.get_gdal_config_option("LIBKML_STRICT_COMPLIANCE") is None
+
+    geo.guardar(gdf(buena, crs=4326), tmp_path / f"b.{ext}")
+    assert "defectuosas" not in capsys.readouterr().out
+
+
+def test_kml_distingue_el_defecto_que_causa_el_redondeo(tmp_path, gdf, capsys):
+    tira = Polygon([(0, 0), (1, 1e-7), (1, 2e-7), (0, 1e-7)])  # 1 cm de ancho
+    geo.guardar(gdf(tira, crs=4326), tmp_path / "t.kml")
+    aviso = capsys.readouterr().out
+    assert "al pasar a grados y redondear" in aviso and "decimales=9" in aviso
+    assert "de origen" not in aviso
+    geo.guardar(gdf(tira, crs=4326), tmp_path / "t.kml", decimales=9)
+    assert "defectuosas" not in capsys.readouterr().out
+
+
+def test_kml_con_crs_mal_asignado_falla_claro(tmp_path, gdf):
+    # metros rotulados como grados, también si hay un polígono defectuoso
+    mono = Polygon([(5e5, 23e5), (5e5 + 9, 23e5 + 9), (5e5 + 9, 23e5), (5e5, 23e5 + 9)])
+    with pytest.raises(ValueError, match="mal asignado el CRS"):
+        geo.guardar(gdf(mono, crs=4326), tmp_path / "m.kml")
+    assert not (tmp_path / "m.kml").exists()
