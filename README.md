@@ -127,7 +127,7 @@ Scripts completos en [`ejemplos/`](https://github.com/antruc/geophis/tree/main/e
 - Distancias y márgenes en unidades del CRS activo; usar UTM para metros. `zona_de_influencia` y `crear_cuadro` fallan con un CRS en grados si la distancia o el margen no son 0. Las funciones de capa que miden en metros sin decirlo en la firma fallan con un CRS en grados o en pies. `calcular_pendiente` no puede saberlo, porque recibe el `transform` y no el CRS: reproyecta antes el MDE
 - Las funciones que devuelven capa trabajan sobre una copia y no mutan la entrada. Excepción: `reproyectar` devuelve la misma capa si ya está en el CRS pedido
 - `recortar`, `intersecar`, `borrar` y `union_espacial` alinean el CRS solos, reproyectando el segundo argumento. `fusionar` no lo hace, a propósito
-- Avisos y reportes por consola con `print`; los errores en español con mensaje claro: `ValueError` para datos y argumentos (también los que nacen en pandas, shapely o pyproj, que geophis traduce), `OSError` (`FileNotFoundError`, `PermissionError`) para archivos y `RuntimeError` para la red
+- Avisos y reportes por consola con `print`; los errores en español con mensaje claro: `ValueError` para datos y argumentos (también los que nacen en pandas, shapely o pyproj, que geophis traduce), `OSError` (`FileNotFoundError`, `PermissionError`) para archivos, `RuntimeError` para la red y `MemoryError` si no alcanza la memoria
 
 El detalle de cada convención, con la medición que la justifica, está en [`docs/DECISIONES.md`](https://github.com/antruc/geophis/blob/main/docs/DECISIONES.md).
 
@@ -159,7 +159,7 @@ ruff format src tests ejemplos  # formateo
 
 ## Licencia
 
-Copyright (C) 2026 antruc.
+Copyright (C) 2026 Antruc
 
 geophis es software libre: puedes redistribuirlo y modificarlo bajo los
 términos de la [Licencia Pública General de GNU](https://github.com/antruc/geophis/blob/main/LICENSE) publicada por la
