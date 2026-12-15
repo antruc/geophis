@@ -399,3 +399,82 @@ def test_kml_con_crs_mal_asignado_falla_claro(tmp_path, gdf):
     with pytest.raises(ValueError, match="mal asignado el CRS"):
         geo.guardar(gdf(mono, crs=4326), tmp_path / "m.kml")
     assert not (tmp_path / "m.kml").exists()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError("disco lleno"),
+        OSError(28, "No space left on device"),  # ignora lo que se añada a `args`
+        ValueError("no se pudo\n   Haz: otra cosa"),
+        RuntimeError("de una dependencia"),
+    ],
+)
+def test_convertir_todo_dice_que_quedo_escrito(tmp_path, monkeypatch, capsys, error):
+    from geophis import archivo
+
+    guardar = archivo.guardar
+
+    def falla_en_lineas(gdf, ruta, **kw):
+        if "lineas" in ruta:
+            raise error
+        return guardar(gdf, ruta, **kw)
+
+    monkeypatch.setattr(archivo, "guardar", falla_en_lineas)
+    gpx = _gpx(tmp_path / "g.gpx", _WPT + _TRK)
+    with pytest.raises(type(error)) as e:
+        geo.convertir_todo(gpx, tmp_path / "s.shp")
+    # quien quita la línea `Haz:` no pierde las rutas
+    visto = [x for x in str(e.value).split("\n") if not x.lstrip().startswith("Haz:")]
+    assert "s_puntos.shp" in "\n".join(visto) + capsys.readouterr().out
+    assert (tmp_path / "s_puntos.shp").exists()
+
+
+def test_contar_gpx_da_lo_mismo_que_gdal(tmp_path, monkeypatch):
+    from geophis import archivo
+
+    gpx = _gpx(tmp_path / "m.gpx", _TRK + _WPT * 2 + _RTE + _TRK * 2)
+    una_pasada = archivo._contar_gpx(gpx)
+    monkeypatch.setattr(archivo, "_contar_gpx", lambda ruta: None)
+    gdal = archivo._capas_con_datos(gpx)
+    assert list(una_pasada.items()) == list(gdal.items())
+    assert gdal == {"waypoints": 2, "routes": 1, "tracks": 3}
+
+
+def test_gpx_truncado_o_que_no_es_gpx(tmp_path):
+    gpx = _gpx(tmp_path / "t.gpx", _WPT + _TRK)
+    gpx.write_text(gpx.read_text(encoding="utf-8")[:-30], encoding="utf-8")
+    for fn in (geo.leer_cabecera, geo.cargar_gpx):
+        with pytest.raises(ValueError, match="dañado o incompleto"):
+            fn(gpx)
+    gpx.unlink()  # en Windows falla si quedó abierto
+    falso = _kml(tmp_path / "falso.gpx", ("A", [_P]))  # GDAL lo reconoce y lo lee
+    assert geo.leer_cabecera(falso)["n"] == 1
+
+
+def test_cabecera_kml_sin_carpetas_vacias(tmp_path):
+    kml = _kml(tmp_path / "k.kml", ("V", []), ("A", [_P]), ("B", [_L]))
+    assert geo.leer_cabecera(kml)["capas"] == ["A", "B"]
+    vacia = geo.leer_cabecera(kml, "V")  # existe, aunque no esté en la lista
+    assert (vacia["capa"], vacia["n"], vacia["capas"]) == ("V", 0, ["A", "B"])
+    una = geo.leer_cabecera(_kml(tmp_path / "u.kml", ("V", []), ("A", [_P])))
+    assert (una["capa"], una["capas"]) == ("A", [])
+    nada = geo.leer_cabecera(_kml(tmp_path / "n.kml", ("V", []), ("W", [])))
+    assert (nada["capa"], nada["capas"], nada["n"]) == ("V", [], 0)
+
+
+@pytest.mark.parametrize("leer", [geo.cargar, geo.leer_cabecera, geo.describir])
+def test_archivo_sin_capas_sale_en_espanol(tmp_path, leer):
+    with pytest.raises(ValueError, match="no tiene ninguna capa"):
+        leer(_kml(tmp_path / "v.kml"))
+
+
+@pytest.mark.parametrize("ext", ["shp", "gpkg", "geojson"])
+def test_los_demas_formatos_avisan_de_las_defectuosas(tmp_path, gdf, capsys, ext):
+    mono = Polygon([(-105, 20), (-104, 21), (-104, 20), (-105, 21)])
+    buena = Polygon([(-105, 20), (-104, 20), (-104, 21)])
+    geo.guardar(gdf(buena, mono, None, crs=4326), tmp_path / f"d.{ext}")
+    aviso = capsys.readouterr().out
+    assert aviso.count("1 de 3 geometrías vienen defectuosas de origen") == 1
+    geo.guardar(gdf(buena, None, crs=4326), tmp_path / f"b.{ext}")
+    assert "defectuosas" not in capsys.readouterr().out

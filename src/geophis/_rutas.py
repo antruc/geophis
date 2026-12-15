@@ -109,6 +109,11 @@ def _traducir_errores(ruta: Any, aparte: bool = False) -> Iterator[None]:
         for clave, (tipo, es) in _ERRORES_ES.items():
             if clave in texto:
                 raise tipo(es.format(ruta=ruta)) from e
+        # pyogrio pide la primera capa de un archivo que no tiene ninguna (KML vacío)
+        if isinstance(e, IndexError) and "index 0 is out of" in texto and not aparte:
+            raise ValueError(
+                f"'{ruta}' no tiene ninguna capa: está vacío o no trae datos geográficos"
+            ) from e
         # al leer, GDAL reconoce el formato pero no abre el archivo. Sin `Haz:` (el
         # arreglo no es código) y sin el texto en inglés, que queda en `e.original`
         if isinstance(e, DataSourceError) and not aparte:

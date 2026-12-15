@@ -365,6 +365,37 @@ def _leer_kml_unido(
             return pyogrio.read_dataframe(vrt, where=f'"{_CAMPO_CAPA}" IS NOT NULL', **kw)
 
 
+def _contar_gpx(ruta: str | PathLike[str]) -> dict[str, int] | None:
+    """Las capas con datos de un GPX y su conteo, en una pasada; None si no se pudo.
+
+    GDAL interpreta el GPX entero en cada apertura, y contar con él pide cuatro:
+    en uno de Gaia de 6 MB eran 9 s contra 1 s. Con None cuenta GDAL, que da el
+    motivo en español: archivo dañado, o que no es un GPX.
+    """
+    conteo = dict.fromkeys(_CAPAS_GPX.values(), 0)
+    nivel, raiz = 0, None
+    try:
+        # abierto aquí: si `iterparse` falla con una ruta, no cierra el archivo
+        with open(ruta, "rb") as f:
+            for evento, e in ET.iterparse(f, events=("start", "end")):
+                if evento == "start":
+                    nivel += 1
+                    if raiz is None:
+                        raiz = e
+                        if e.tag.rsplit("}", 1)[-1] != "gpx":
+                            return None
+                    continue
+                nivel -= 1
+                if nivel == 1:  # hijo directo de <gpx>
+                    etiqueta = e.tag.rsplit("}", 1)[-1]
+                    if etiqueta in conteo:
+                        conteo[etiqueta] += 1
+                    raiz.clear()  # no acumula el archivo en memoria
+    except (ET.ParseError, LookupError, ValueError, OSError):  # o su codificación
+        return None
+    return {c: conteo[e] for c, e in _CAPAS_GPX.items() if conteo[e]}
+
+
 def _capas_con_datos(ruta: str | PathLike[str]) -> dict[str, int]:
     """Capas con geometría que traen entidades, en el orden del archivo: `{nombre: n}`.
 
@@ -377,6 +408,10 @@ def _capas_con_datos(ruta: str | PathLike[str]) -> dict[str, int]:
     _exigir_archivo(ruta, carpeta_ok=True)
     _exigir_vectorial(ruta)
     ext = os.path.splitext(str(ruta))[1].lower()
+    if ext == ".gpx" and not _es_remota(ruta):
+        conteo_gpx = _contar_gpx(ruta)
+        if conteo_gpx is not None:
+            return conteo_gpx
     with _traducir_avisos(), _traducir_errores(ruta):
         lista = [(str(n), tipo) for n, tipo in pyogrio.list_layers(ruta)]
     if ext == ".gpx":
@@ -940,6 +975,10 @@ def guardar(
     if len(gdf) == 0:
         print(f"Aviso guardar: capa vacía en '{ruta}'")
     _avisar_medida_obsoleta(gdf, "guardar")
+    # geom_type y no `geometry.notna()`: geopandas avisa en inglés si hay vacías
+    de_origen = (gdf.geom_type.notna() & ~gdf.geometry.is_valid).to_numpy()
+    if ext not in _DRIVERS_GEO:  # los otros se revisan ya en grados y redondeados
+        _avisar_defectuosas(gdf, de_origen, de_origen)
     carpeta = os.path.dirname(os.path.abspath(ruta))
     os.makedirs(carpeta, exist_ok=True)
 
@@ -970,8 +1009,6 @@ def guardar(
         return ruta
 
     if ext in _DRIVERS_GEO:
-        # geom_type y no `geometry.notna()`: geopandas avisa en inglés si hay vacías
-        de_origen = (gdf.geom_type.notna() & ~gdf.geometry.is_valid).to_numpy()
         gdf = _redondear_grados(_a_geografico(gdf, ext), decimales)
         opciones = {}
         estricto = True
@@ -1017,6 +1054,8 @@ def guardar(
             base = os.path.splitext(os.path.basename(str(ruta)))[0]
             opciones = {"FOLDER": "YES", "NAME": base}
         else:
+            malas = (gdf.geom_type.notna() & ~gdf.geometry.is_valid).to_numpy()
+            _avisar_defectuosas(gdf, malas, de_origen)
             # RFC 7946: sin miembro `crs` (siempre 4326) y anillos antihorarios.
             # 15 cifras: con 17 (GDAL) 59.0160510337 sale 59.016051033700002
             opciones = {"RFC7946": "YES", "SIGNIFICANT_FIGURES": 15}
@@ -1151,29 +1190,15 @@ def _motivo_invalido(geom: BaseGeometry) -> str:
     return f"{_MOTIVOS_ES.get(m.group(1), m.group(1))} en ({x:.{d}f}, {y:.{d}f})"
 
 
-def _revisar_kml(gdf: gpd.GeoDataFrame, de_origen: np.ndarray) -> bool:
-    """True si LIBKML puede escribir `gdf` en modo estricto. Avisa de las defectuosas.
+def _avisar_defectuosas(
+    gdf: gpd.GeoDataFrame, malas: np.ndarray, de_origen: np.ndarray
+) -> None:
+    """Avisa de las geometrías inválidas que se van a escribir, que no se reparan.
 
-    El modo estricto rechaza el archivo entero por un polígono inválido, y lo que
-    exporta Gaia los trae. Sin él se escriben tal cual, como en los demás formatos:
-    repararlos podría cambiar una superficie sin que nadie lo decida. Las líneas
-    inválidas las escribe también el estricto.
-
-    `de_origen` marca las que ya eran inválidas al llegar a `guardar`. Las demás
-    las causó redondear, que puede cruzar una tira estrecha.
+    Repararlas podría cambiar una superficie sin que nadie lo decida. `de_origen`
+    marca las que ya eran inválidas al llegar a `guardar`. Las demás las causó
+    redondear, que puede cruzar una tira estrecha.
     """
-    # el estricto también cuida esto, así que aquí se revisa siempre. Hasta 540
-    # GDAL da la vuelta a la longitud
-    xy = gdf.geometry.get_coordinates().to_numpy()
-    fuera = ~((np.abs(xy[:, 0]) <= 540) & (np.abs(xy[:, 1]) <= 90 + 1e-8))
-    if fuera.any():
-        x, y = xy[fuera][0]
-        raise ValueError(
-            f"guardar: hay {int(fuera.sum())} vértice(s) fuera del rango de longitud y "
-            f"latitud (el primero, {x:.6g}, {y:.6g}): la capa tiene mal asignado el CRS"
-        )
-    geoms = gdf.geometry
-    malas = (gdf.geom_type.notna() & ~geoms.is_valid).to_numpy()
     for cuales, causa in (
         (
             malas & de_origen,
@@ -1186,11 +1211,33 @@ def _revisar_kml(gdf: gpd.GeoDataFrame, de_origen: np.ndarray) -> bool:
             print(
                 f"Aviso guardar: {int(cuales.sum())} de {len(gdf)} geometrías {causa}; se "
                 f"guardan sin corregir (la primera es la entidad {gdf.index[k]}: "
-                f"{_motivo_invalido(geoms.iloc[k])}). Otro programa puede dibujarlas mal "
+                f"{_motivo_invalido(gdf.geometry.iloc[k])}). Otro programa puede dibujarlas mal "
                 "o dar otra superficie.\n"
                 "   Haz: reparar_geometrias(gdf) antes de guardar"
                 + ("" if de_origen[k] else ", o decimales=9")
             )
+
+
+def _revisar_kml(gdf: gpd.GeoDataFrame, de_origen: np.ndarray) -> bool:
+    """True si LIBKML puede escribir `gdf` en modo estricto. Avisa de las defectuosas.
+
+    El modo estricto rechaza el archivo entero por un polígono inválido, y lo que
+    exporta Gaia los trae. Sin él se escriben tal cual, como en los demás formatos.
+    Las líneas inválidas las escribe también el estricto. `de_origen`: ver
+    `_avisar_defectuosas`.
+    """
+    # el estricto también cuida esto, así que aquí se revisa siempre. Hasta 540
+    # GDAL da la vuelta a la longitud
+    xy = gdf.geometry.get_coordinates().to_numpy()
+    fuera = ~((np.abs(xy[:, 0]) <= 540) & (np.abs(xy[:, 1]) <= 90 + 1e-8))
+    if fuera.any():
+        x, y = xy[fuera][0]
+        raise ValueError(
+            f"guardar: hay {int(fuera.sum())} vértice(s) fuera del rango de longitud y "
+            f"latitud (el primero, {x:.6g}, {y:.6g}): la capa tiene mal asignado el CRS"
+        )
+    malas = (gdf.geom_type.notna() & ~gdf.geometry.is_valid).to_numpy()
+    _avisar_defectuosas(gdf, malas, de_origen)
     return not malas[
         gdf.geom_type.isin(["Polygon", "MultiPolygon", "GeometryCollection"])
     ].any()
@@ -1671,7 +1718,8 @@ def convertir_todo(
     como track cerrado sale como línea, porque un recorrido que vuelve a su
     inicio se ve igual; para cerrarla, `linea_a_poligono`.
 
-    Devuelve la lista de rutas escritas.
+    Devuelve la lista de rutas escritas. Si falla después de escribir alguna, el
+    error dice cuáles: quedan completas y no se borran.
     """
     _exigir_salida(salida, _EXT_VECTOR | _EXT_TABLA | set(_DRIVERS_GEO), "capa")
     if _gpx_a_gpx(entrada, salida, capa):
@@ -1721,9 +1769,32 @@ def convertir_todo(
                 MultiPoint([g]) if g.geom_type == "Point" else g for g in gdf.geometry
             ]
         ruta = str(salida) if len(por_tipo) == 1 else f"{base}_{sufijo}{ext}"
-        guardar(gdf, ruta)
+        try:
+            guardar(gdf, ruta)
+        except Exception as e:
+            if rutas:
+                _nombrar_escritos(e, rutas)
+            raise
         rutas.append(ruta)
     return rutas
+
+
+def _nombrar_escritos(e: Exception, rutas: list[str]) -> None:
+    """Añade al error qué archivos ya quedaron escritos, sin cambiar su tipo.
+
+    No se borran: pudieron reemplazar a otros anteriores, que ya no se recuperan.
+    """
+    dicho = f"Antes del error ya quedaron escritos: {', '.join(rutas)}"
+    if isinstance(e, OSError) and e.strerror:  # OSError(errno, texto) ignora `args`
+        e.strerror = f"{e.strerror}. {dicho}"
+    elif (
+        isinstance(e, (ValueError, OSError))
+        and len(e.args) == 1
+        and isinstance(e.args[0], str)
+    ):
+        e.args = (f"{e.args[0]}\n{dicho}",)  # en su línea: la última puede ser `Haz:`
+    else:  # de una dependencia: `_publica` puede cambiarle el texto
+        print(f"Aviso convertir_todo: {dicho[0].lower()}{dicho[1:]}")
 
 
 def _leer_capas(
@@ -2433,7 +2504,8 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
 
     - `capa`: la leída; si no se pide, la primera con datos.
     - `capas`: las del archivo si hay más de una; [] si hay una sola. En GPX
-      solo cuentan waypoints, routes y tracks con datos: siempre declara cinco.
+      y KML/KMZ solo cuentan las que traen datos: un GPX siempre declara cinco,
+      y un KML, sus carpetas vacías. Pedir una vacía con `capa=` sí se puede.
     - `tipos`: familias sin "Multi" (`Point`, `LineString`, `Polygon`), o
       None si la capa está vacía. KML y capas mixtas no declaran el tipo y se
       leen SOLO las geometrías; un tipo sin familia (`GeometryCollection`)
@@ -2465,10 +2537,13 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
 
     with _traducir_avisos(), _traducir_errores(ruta):
         nombres = [str(n) for n in gpd.list_layers(ruta)["name"]]
-    if ext == ".gpx":
+    # un KML remoto no: ahí contar abre el archivo una vez por carpeta
+    if ext == ".gpx" or (ext in _EXT_KML and len(nombres) > 1 and not _es_remota(ruta)):
         con_datos = list(_capas_con_datos(ruta))
         capas = con_datos if len(con_datos) > 1 else []
         capa = capa or next(iter(con_datos), None)
+        if capa is None and ext != ".gpx":  # todas las carpetas vacías
+            capa = nombres[0]
     else:
         capas = nombres if len(nombres) > 1 else []
         if capa is None and capas:  # la primera con datos, como `cargar`
