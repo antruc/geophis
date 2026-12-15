@@ -453,9 +453,13 @@ _NULOS = ["", "#N/A", "#NA", "N/A", "n/a", "NaN", "nan", "NULL", "null", "<NA>"]
 _MILES = r"[+-]?\d{1,3}(?:[.,]\d{3})+"
 
 
-def _con_ceros(t: pd.Series) -> bool:
-    """True si algún texto empieza con cero y otro dígito: `007` es una clave."""
-    return bool(t.str.match(r"\s*[+-]?0\d").any())
+def _es_clave(t: pd.Series) -> bool:
+    """True si algún texto perdería cifras como número: `007`, o 16 cifras o más.
+
+    Un decimal guarda 15 cifras exactas: dos claves de 23 que cambian en la
+    última quedaban iguales. Solo enteros: `500000.1234567890123` es un número.
+    """
+    return bool(t.str.match(r"\s*[+-]?(?:0\d|\d{16,}\s*$)").any())
 
 
 def _a_numero(s: pd.Series) -> pd.Series:
@@ -539,7 +543,7 @@ def _leer_csv(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
             texto = crudo[c].dropna()
             if pd.api.types.is_bool_dtype(df[c]) or texto.empty:
                 continue
-            if _con_ceros(texto):
+            if _es_clave(texto):
                 df[c] = crudo[c]
             elif not pd.api.types.is_numeric_dtype(df[c]) or df[c].isna().all():
                 # Solo `;` y tabulador: con coma, `"1,2"` entre comillas es texto
@@ -564,8 +568,8 @@ def _leer_xlsx(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
     Un .xlsx dañado o que no es Excel (un CSV renombrado) da en pandas
     "Excel file format cannot be determined" o BadZipFile, en inglés.
 
-    Las celdas de texto con números pasan a número, salvo que la columna traiga
-    ceros a la izquierda (`007`), igual que en `_leer_csv`.
+    Las celdas de texto con números pasan a número, salvo que la columna sea una
+    clave (`_es_clave`), igual que en `_leer_csv`.
     """
     with open(ruta, "rb") as f:
         # un .xlsx es un zip; con contraseña va dentro de un contenedor OLE, el
@@ -595,7 +599,7 @@ def _leer_xlsx(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
         textos = df[c][df[c].map(lambda v: isinstance(v, str))]
         if textos.empty:
             continue
-        if _con_ceros(textos):  # `007` texto y 12 número en la misma columna: todo texto
+        if _es_clave(textos):  # `007` texto y 12 número en la misma columna: todo texto
             df[c] = df[c].map(lambda v: v if pd.isna(v) else str(v))
             continue
         sin_na = df[c].mask(df[c].isin(["NA", "None"]))
@@ -609,12 +613,15 @@ def _clave_orden(s: pd.Series) -> pd.Series:
     """`01`, `2`, `100` se ordenan como números: como texto, 100 va antes que 2.
 
     Solo si hay ceros a la izquierda, que es lo que los lectores dejan como
-    texto; un número que el usuario pasó a texto se ordena como texto.
+    texto (o claves muy largas); un número que el usuario pasó a texto se ordena como texto.
     """
     t = s.dropna()
     if not t.map(lambda v: isinstance(v, str)).all() or t.empty:
         return s
-    return pd.to_numeric(s) if _con_ceros(t) and t.str.fullmatch(r"\d+").all() else s
+    if not _es_clave(t) or not t.str.fullmatch(r"\d+").all():
+        return s
+    # rellenar con ceros ordena igual que el número, sin redondear las largas
+    return s.str.zfill(int(t.str.len().max()))
 
 
 def _ordenar(
@@ -722,10 +729,15 @@ def cargar_puntos(
         malos = pd.concat([df[x][xs.isna()], df[y][ys.isna()]]).dropna()
         muestra = ", ".join(repr(str(v)) for v in malos.unique()[:5])
         if (vacias | ilegibles).all():
+            arreglo = (
+                "La coma puede ser decimal o separar miles y aquí no se distingue: usa "
+                "punto decimal y quita los separadores de miles"
+                if malos.astype(str).str.contains(",", regex=False).any()
+                else "Revisa que sean las columnas de coordenadas, en números"
+            )
             raise ValueError(
                 f"ninguna fila tiene una coordenada que se pueda leer en '{x}' y '{y}': "
-                f"{muestra}. Revisa que sean las columnas de coordenadas, en números "
-                "sin separador de miles"
+                f"{muestra}. {arreglo}"
             )
     for col, num in ((x, xs), (y, ys)):
         if num.notna().sum() == df[col].notna().sum():
@@ -1549,7 +1561,7 @@ def _valor_arcgis(v: str) -> str | None:
 def _texto_a_numero(s: pd.Series) -> pd.Series:
     """Texto a entero o decimal si TODOS sus valores lo son; si no, igual."""
     t = s.dropna()
-    if t.empty or t.str.match(r"^-?0\d").any():  # ceros a la izquierda: clave
+    if t.empty or _es_clave(t):
         return s
     num = pd.to_numeric(t, errors="coerce")
     if num.isna().any():
@@ -2691,7 +2703,7 @@ _PARES_XY = (
     (("lon", "lng", "long", "longitud", "longitude"), ("lat", "latitud", "latitude")),
 )
 # Lo que acompaña al nombre: POINT_X (ArcGIS), X_UTM, coord_x, long_dd, Este (m)
-_ADORNOS_XY = re.compile(r"\(.*?\)|\[.*?\]|coordenada|coord|point|punto|utm|dd|[\W_]")
+_ADORNOS_XY = re.compile(r"\(.*?\)|\[.*?\]|coordenadas?|coord|point|punto|utm|dd|[\W_]")
 
 
 def _sugerir_xy(campos: list[str]) -> tuple[str | None, str | None]:
@@ -2700,12 +2712,22 @@ def _sugerir_xy(campos: list[str]) -> tuple[str | None, str | None]:
     Primero el nombre exacto y luego con adornos (`POINT_X`), siempre en
     pareja: `LON, POINT_X, POINT_Y` da las dos de ArcGIS y no una de cada una.
     `E` y `N` solas no dicen nada (`N` suele ser un conteo): solo valen juntas.
+
+    Antes que nada, las que añade `guardar` al final: si la capa ya traía campos
+    `x`, `y`, esos son atributos viejos y las coordenadas son las suyas.
     """
+    cola = campos[:-1] if campos[-1:] == ["Z"] else campos
+    if cola[-2:] == ["X", "Y"]:
+        return "X", "Y"
+    if cola[-2:] == ["LAT", "LON"]:
+        return "LON", "LAT"
     exactos: dict[str, str] = {}
     limpios: dict[str, str] = {}
     for c in campos:
-        exactos.setdefault(c.strip().lower(), c)
-        limpios.setdefault(_ADORNOS_XY.sub("", c.lower()), c)
+        exactos[c.strip().lower()] = c  # la última, por lo mismo: `x, y, X, Y, nota`
+        # `N°` no es una N con adornos: es el número de fila
+        if not re.fullmatch(r"[\W_]*[en][\W_]*", c.lower()):
+            limpios.setdefault(_ADORNOS_XY.sub("", c.lower()), c)
     for nombres in (exactos, limpios):
         for xs, ys in (*_PARES_XY, (("e",), ("n",))):
             x = next((nombres[n] for n in xs if n in nombres), None)

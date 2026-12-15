@@ -597,6 +597,10 @@ _MIXTA = gpd.GeoDataFrame(geometry=[box(0, 0, 9, 9), Point(1, 1)], crs=UTM)
         (lambda: geo.intersecar(_MIXTA, _NULA.iloc[:1]), "mezcla tipos de geometría"),
         (lambda: geo.interpolar_mde(_CURVAS, "cota", 5, 10, 5), "el campo 'cota' trae"),
         (lambda: geo.calcular_campo(_NULA, "v", "n * zz"), "una columna que no existe"),
+        (
+            lambda: geo.eliminar_menores(_NULA.iloc[:1].assign(n="5"), 1, 2, "n"),
+            "el campo 'n' trae textos",
+        ),
         (lambda: geo.estadisticas_de_resumen(_NULA, por="n"), "agrupar por un campo 'n'"),
     ],
 )
@@ -656,3 +660,14 @@ def test_quemar_cauces_admite_un_mde_entero():
     tf = from_origin(0, 4, 1, 1)
     cauce = gpd.GeoDataFrame(geometry=[LineString([(0, 2.5), (4, 2.5)])], crs=UTM)
     assert geo.quemar_cauces(mde, cauce, tf, 1.5)[0].min() == 98.5
+
+
+def test_sin_memoria_sale_en_espanol_y_sigue_siendo_memoryerror(monkeypatch):
+    def agotada(*a, **k):
+        raise MemoryError("Unable to allocate 11.6 TiB for an array")
+
+    monkeypatch.setattr(geo.archivo, "_leer", agotada)
+    monkeypatch.setattr(geo.archivo, "_exigir_archivo", lambda *a, **k: None)
+    with pytest.raises(MemoryError, match=r"^cargar: no hay memoria suficiente") as e:
+        geo.cargar("x.gpkg")
+    assert "Unable" in str(e.value.original) and "Unable" not in str(e.value)

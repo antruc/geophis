@@ -465,3 +465,23 @@ def test_calcular_fecha_hora_pasa_de_utc_a_local(gdf, cuadrado):
 def test_calcular_fecha_hora_falla_con_texto_que_no_es_fecha(gdf, cuadrado):
     with pytest.raises(ValueError, match="no se leen como fecha"):
         geo.calcular_fecha_hora(gdf(cuadrado(), time=["ayer"]))
+
+
+@pytest.mark.parametrize("por", [None, "g"])
+@pytest.mark.parametrize(
+    "campos, mensaje",
+    [
+        ("k", "'k' es de texto y no se le puede calcular 'sum'"),  # pandas da '57'
+        ({"k": "mean"}, "'k' es de texto y no se le puede calcular 'mean'"),
+        ({"v": "suma"}, "no se pudo calcular 'suma' del campo 'v'"),
+        ({"f": "sum"}, "no se pudo calcular 'sum' del campo 'f'"),
+    ],
+)
+def test_estadisticas_que_no_aplican_fallan_en_espanol(capa, por, campos, mensaje):
+    g = capa.assign(
+        k=["5", "7", None], v=1.5, g="a", f=pd.to_datetime(["2024-01-01"] * 3)
+    )
+    with pytest.raises(ValueError, match=mensaje):
+        geo.estadisticas_de_resumen(g, por=por, campos=campos)
+    vale = geo.estadisticas_de_resumen(g, por=por, campos={"k": ["count", "max"]})
+    assert vale["k_count"].iloc[0] == 2 and vale["k_max"].iloc[0] == "7"

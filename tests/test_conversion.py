@@ -585,7 +585,7 @@ def test_decimal_ambiguo(tmp_path):
     g = geo.cargar_puntos(_tabla(tmp_path, 'x,y,r\n1,2,"1,2"\n'), epsg=32613)
     assert g["r"].iloc[0] == "1,2"
     miles = _tabla(tmp_path, 'x,y\n"500,000","2,270,000"\n')
-    with pytest.raises(ValueError, match="separador de miles"):
+    with pytest.raises(ValueError, match="separadores de miles"):
         geo.cargar_puntos(miles, epsg=32613)
 
 
@@ -628,3 +628,65 @@ def test_xlsx_admite_zona_control_y_formula(tmp_path, gdf, capsys):
     assert t["c"].iloc[0] == "ab" and t["e"].iloc[0] == "=1+1"
     assert "Excel no guarda zona horaria" in capsys.readouterr().out
     assert g["c"].iloc[0] == "a\x0bb"  # la capa del usuario no se toca
+
+
+@pytest.mark.parametrize(
+    "crs, campos, xy",
+    [
+        (32613, ["x", "y"], ("X", "Y")),
+        (4326, ["x", "y"], ("LON", "LAT")),
+        (4326, ["este", "norte"], ("LON", "LAT")),
+    ],
+)
+@pytest.mark.parametrize("punto", [Point(-104.5, 20.25), Point(-104.5, 20.25, 1500)])
+def test_xy_sugeridas_son_las_que_escribe_guardar(tmp_path, crs, campos, xy, punto):
+    """Los campos `x`, `y` de la capa son atributos viejos, no su geometría."""
+    g = gpd.GeoDataFrame({c: [7] for c in campos}, geometry=[punto], crs=crs)
+    ruta = geo.guardar(g, tmp_path / "t.csv")
+    assert geo.leer_cabecera(ruta)["xy"] == xy
+    vuelta = geo.cargar_puntos(ruta, *xy, epsg=crs).geometry.iloc[0]
+    assert (vuelta.x, vuelta.y) == (-104.5, 20.25)
+
+
+@pytest.mark.parametrize(
+    "cabecera, xy",
+    [
+        ("x,y,X,Y,nota", ("X", "Y")),  # con columnas añadidas después
+        ("N°,E,x2", (None, None)),  # N° es el número de fila
+        ("id,E (m),N (m)", ("E (m)", "N (m)")),
+        ("id,Coordenadas X,Coordenadas Y", ("Coordenadas X", "Coordenadas Y")),
+    ],
+)
+def test_xy_sugeridas_casos_dudosos(tmp_path, cabecera, xy):
+    datos = cabecera + "\n" + ",".join("12345"[: cabecera.count(",") + 1]) + "\n"
+    assert geo.leer_cabecera(_tabla(tmp_path, datos))["xy"] == xy
+
+
+@pytest.mark.parametrize("nombre", ["t.csv", "t.xlsx"])
+@pytest.mark.parametrize(
+    "claves",
+    [
+        ["12345678901234567890124", "12345678901234567890123"],
+        ["12345678901234568", "12345678901234567", None],  # con hueco, decimal
+        ["12345678901234567891", "12345678901234567890"],  # no caben en un .gpkg
+    ],
+)
+def test_claves_largas_no_se_redondean(tmp_path, nombre, claves):
+    n = len(claves)
+    datos = pd.DataFrame(
+        {"k": claves, "x": ["500000.1234567890123"] * n, "y": [2270000.5] * n}
+    )
+    ruta = tmp_path / nombre
+    datos.to_csv(ruta, index=False) if nombre == "t.csv" else datos.to_excel(
+        ruta, index=False
+    )
+    g = geo.cargar_puntos(ruta, epsg=32613, orden="k")
+    assert list(g["k"].dropna()) == sorted(c for c in claves if c)
+    assert g["x"].iloc[0] == 500000.1234567890123  # muchos decimales: sigue número
+    assert geo.guardar(g, tmp_path / "s.gpkg")
+
+
+def test_coma_ambigua_pide_punto_decimal(tmp_path):
+    ruta = _tabla(tmp_path, {"x": ["-104,523"], "y": ["20,512"]}, "t.xlsx")
+    with pytest.raises(ValueError, match="usa punto decimal"):
+        geo.cargar_puntos(ruta, epsg=4326)

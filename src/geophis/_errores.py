@@ -369,17 +369,21 @@ def _por_capa(e: BaseException, args: tuple, kw: dict, firma: Any) -> str | None
             campo = ligados.get(parametro)
             if campo is not None and campo == v.geometry.name:
                 return f"'{campo}' es la geometría, no un atributo: elige otro campo"
-        campo = ligados.get("campo")
-        if (
-            isinstance(campo, str)
-            and campo in v.columns
-            and not pd.api.types.is_numeric_dtype(v[campo])
-            and re.search(r"to float|float\(\) argument|with a sequence", texto)
-        ):
-            return (
-                f"el campo '{campo}' trae textos o listas donde van números.\n"
-                f"   Haz: cambiar_tipo({n}, '{campo}', 'decimal')"
-            )
+        for campo in (ligados.get("campo"), ligados.get("campo_area")):
+            if (
+                isinstance(campo, str)
+                and campo in v.columns
+                and not pd.api.types.is_numeric_dtype(v[campo])
+                and re.search(
+                    r"to float|float\(\) argument|with a sequence|not supported between",
+                    texto,
+                )
+            ):
+                return (
+                    f"el campo '{campo}' trae textos o listas donde van números.\n"
+                    f"   Haz: cambiar_tipo({n}, '{campo}', 'decimal')"
+                )
+
     for n, v in capas:
         cosa, pl = _cosa(n)
         nulas = int((v.geometry.isna() | v.geometry.is_empty).sum())
@@ -455,7 +459,16 @@ def _publica(fn: Callable[..., Any]) -> Callable[..., Any]:
             return fn(*args, **kw)
         except Exception as e:
             if isinstance(e, MemoryError):
-                raise
+                if hasattr(e, "original"):  # ya lo tradujo una función de dentro
+                    raise
+                # sigue siendo MemoryError: no es culpa de los datos, y quien lo
+                # atrapa (los barridos) puede seguir de otra forma
+                sin_memoria = MemoryError(
+                    f"{fn.__name__}: no hay memoria suficiente para este cálculo: "
+                    "recorta al predio, usa celdas más grandes o cierra otros programas"
+                )
+                sin_memoria.original = e  # type: ignore[attr-defined]
+                raise sin_memoria from None
             if _es_propia(e):
                 _guardar_original(e)
                 _prefijar(e, fn.__name__)

@@ -138,6 +138,34 @@ def seleccionar_por_ubicacion(
     return salida
 
 
+# Lo que sí tiene sentido pedirle a un campo de texto
+_STATS_TEXTO = {"count", "size", "nunique", "first", "last", "min", "max"}
+
+
+def _exigir_estadisticos(df: pd.DataFrame, spec: dict[str, list[str]]) -> None:
+    """Falla si un estadístico no existe o no aplica al campo.
+
+    Sumar textos no truena en pandas: los PEGA (`'5' + '7'` da `'57'`), y una
+    clave `007` o de 16 cifras se lee como texto.
+    """
+    for campo, pedidos in spec.items():
+        es_texto = df[campo].dropna().map(lambda v: isinstance(v, str)).any()
+        for e in pedidos:
+            if es_texto and e not in _STATS_TEXTO:
+                raise ValueError(
+                    f"el campo '{campo}' es de texto y no se le puede calcular '{e}'.\n"
+                    f"   Haz: cambiar_tipo(gdf, '{campo}', 'decimal') antes, si son números"
+                )
+            try:
+                df[campo].agg(e)
+            except Exception as error:
+                raise ValueError(
+                    f"no se pudo calcular '{e}' del campo '{campo}' "
+                    f"({df[campo].dtype}): usa 'sum', 'mean', 'min', 'max', 'std', "
+                    "'median' o 'count', que aplique a ese tipo de campo"
+                ) from error
+
+
 def estadisticas_de_resumen(
     gdf: gpd.GeoDataFrame,
     por: str | list[str] | None = None,
@@ -215,6 +243,7 @@ def estadisticas_de_resumen(
 
     _avisar_medida_obsoleta(gdf, "estadisticas_de_resumen")
     df = pd.DataFrame(gdf.drop(columns=geom, errors="ignore"))
+    _exigir_estadisticos(df, spec)
 
     if claves:
         grupos = df.groupby(claves, dropna=False)
