@@ -690,3 +690,84 @@ def test_coma_ambigua_pide_punto_decimal(tmp_path):
     ruta = _tabla(tmp_path, {"x": ["-104,523"], "y": ["20,512"]}, "t.xlsx")
     with pytest.raises(ValueError, match="usa punto decimal"):
         geo.cargar_puntos(ruta, epsg=4326)
+
+
+_WKT = '"POLYGON ((-104 20,-103 20,-103 21,-104 20))"'
+
+
+@pytest.mark.parametrize(
+    "datos",
+    [
+        f"id,WKT\n1,{_WKT}\n",
+        f"id;wkt\n1;{_WKT}\n",
+        f"id,este,WKT\n1,5,{_WKT}\n",  # una sola coordenada reconocida no basta
+        f"id,WKT\n1,hola\n2,{_WKT}\n",
+    ],
+)
+def test_cabecera_de_csv_con_wkt_es_la_de_una_capa(tmp_path, datos, capsys):
+    """Decía puntos sin extensión, y nadie podía saber que estaba en grados."""
+    c = geo.leer_cabecera(_tabla(tmp_path, datos))
+    assert c["tipos"] == ["Polygon"] and c["extension"] == (-104, 20, -103, 21)
+    assert "xy" not in c
+    salida = capsys.readouterr().out
+    assert salida.count("leer_cabecera:") == 1
+    assert ("WKT que no se puede leer" in salida) == ("hola" in datos)
+
+
+@pytest.mark.parametrize(
+    "datos, xy",
+    [
+        (f"x,y,WKT\n1,2,{_WKT}\n", ("x", "y")),
+        ("id,WKT\n1,hola\n", (None, None)),
+        ("id,WKT\n", (None, None)),
+        (f"sep=;\nid;WKT\n1;{_WKT}\n", (None, None)),  # GDAL no salta esa línea
+        (f"id\tWKT\n1\t{_WKT}\n".encode("utf-16"), (None, None)),
+    ],
+)
+def test_cabecera_de_csv_con_wkt_que_sigue_siendo_tabla(tmp_path, datos, xy):
+    c = geo.leer_cabecera(_tabla(tmp_path, datos))
+    assert c["xy"] == xy and "WKT" in c["campos"] and c["tipos"] == ["Point"]
+
+
+def test_encabezado_repetido_como_numero_y_texto(tmp_path):
+    ruta = tmp_path / "t.xlsx"
+    pd.DataFrame([[1, 2, 3, 4]], columns=["x", "y", 2026, "2026"]).to_excel(
+        ruta, index=False
+    )
+    with pytest.raises(ValueError, match=r"mismo encabezado: \['2026'\]"):
+        geo.leer_cabecera(ruta)
+
+
+def test_csv_con_wkt_no_toma_el_prj_del_shp_de_al_lado(tmp_path):
+    """Convertir `t.csv` a `t.shp` dejaba al CSV con el CRS de la primera vez."""
+    ruta = _tabla(tmp_path, 'id,WKT\n1,"POINT (500000 2270000)"\n')
+    geo.convertir(ruta, tmp_path / "t.shp", crs=32614)  # zona equivocada
+    assert geo.leer_cabecera(ruta)["crs"] is None
+    g = geo.cargar(geo.convertir(ruta, tmp_path / "t.gpkg", crs=32613))
+    assert g.crs.to_epsg() == 32613
+    salida = geo.convertir_todo(ruta, tmp_path / "todo.gpkg", crs=32613)
+    assert geo.cargar(salida[0]).crs.to_epsg() == 32613
+
+
+def test_avisos_de_gdal_con_el_dato_en_medio(capsys):
+    import warnings
+
+    from geophis.archivo import _traducir_avisos
+
+    with _traducir_avisos():
+        warnings.warn("Value 1e+300 of field SUP of feature 0 not successfully written.")
+        warnings.warn(
+            "Value 'alto' of field waypoints.ele parsed incompletely to real 0."
+        )
+        warnings.warn("Read(): Invalid coord dimension for '[ ]'. At least 2 dimensions")
+    salida = capsys.readouterr().out
+    assert "el valor 1e+300 del campo SUP" in salida
+    assert "el valor alto del campo waypoints.ele" in salida
+    assert "sin coordenadas" in salida and "dimension" not in salida
+
+
+def test_xlsx_avisa_de_los_textos_que_corta(tmp_path, gdf, capsys):
+    g = gdf(Point(1, 2)).assign(nota="a" * 40_000)
+    t = pd.read_excel(geo.guardar(g, tmp_path / "t.xlsx"))
+    assert len(t["nota"].iloc[0]) == 32_767
+    assert "1 texto(s) de 'nota' pasan de 32 767" in capsys.readouterr().out

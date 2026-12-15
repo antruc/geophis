@@ -120,6 +120,10 @@ _AVISOS_ES = {
     "Column names longer than 10 characters": "el formato SHP recorta los nombres de columna a 10 caracteres",
     "created as String field": "un campo de fecha/hora se guardó como texto (limitación del formato)",
     "Normalized/laundered field name": "el formato renombró un campo para ajustarlo a su esquema",
+    "Ignoring invalid WKT": "una fila trae un WKT que no se puede leer y queda sin geometría",
+    "NaN of Infinity value found": "hay números infinitos, que el formato no guarda: esos valores quedan vacíos",
+    "Non closed ring detected": "un polígono venía sin cerrar: se cerró uniendo el último vértice con el primero",
+    "Creating a 256th field": "la capa pasa de 255 campos y muchos programas no leen los demás",
     # "" = se calla: `guardar` ya avisó antes de escribir, con campo y cifra
     "has been truncated to 254 characters": "",
     # GEOS no pone dos puntos: "{}" recibe lo que sigue a la clave (las coordenadas)
@@ -127,6 +131,21 @@ _AVISOS_ES = {
     "More than one layer found": "el archivo tiene varias capas; se leyó la predeterminada (usa capa= para elegir otra)",
     "'crs' was not provided": "la capa no tiene CRS: el archivo sale sin proyección y otros programas no sabrán dónde ubicarla",
 }
+
+
+# Los que llevan el dato en medio del texto: patrón -> texto ES con sus grupos.
+_AVISOS_RE_ES = (
+    (
+        r"Value '?(.*?)'? of field (\S+) .*(?:not successfully written|parsed incompletely)",
+        "el valor {0} del campo {1} no cabe o no es un número, y queda incompleto",
+    ),
+    (r"Invalid coord dimension", "una geometría viene sin coordenadas y queda vacía"),
+    (
+        r"bad application_id",
+        "el archivo no se identifica como GeoPackage: puede ser otra base de datos o "
+        "estar dañado",
+    ),
+)
 
 
 @contextmanager
@@ -159,6 +178,12 @@ def _traducir_avisos() -> Iterator[None]:
     finally:
         for a in capturados:
             texto = str(a.message)
+            hallado = next(
+                ((m, v) for p, v in _AVISOS_RE_ES if (m := re.search(p, texto))), None
+            )
+            if hallado:
+                print(f"Aviso GDAL: {hallado[1].format(*hallado[0].groups())}")
+                continue
             k, es = next(
                 ((k, v) for k, v in _AVISOS_ES.items() if k in texto), (None, None)
             )
@@ -260,6 +285,16 @@ def cargar(
     return gdf
 
 
+def _prj_ajeno(ruta: str | PathLike[str]) -> bool:
+    """True si el .prj que está junto a un .csv es de un .shp con el mismo nombre.
+
+    GDAL le da al CSV el CRS de ese .prj. Convertir `p.csv` a `p.shp` en la misma
+    carpeta lo dejaba con el CRS elegido la primera vez, acertado o no.
+    """
+    base, ext = os.path.splitext(str(ruta))
+    return ext.lower() == ".csv" and os.path.exists(base + ".shp")
+
+
 def _leer(
     ruta: str | PathLike[str], capa: str | None = None, bbox: Any = None, crs: Any = None
 ) -> gpd.GeoDataFrame:
@@ -306,11 +341,14 @@ def _leer(
     # que nadie lo teclee. Es BEST EFFORT: `.attrs` de pandas no sobrevive a
     # todas las operaciones, asi que quien lo lee no puede depender de que este.
     # La huella geometrica (n, bbox, longitud) es la parte que no se pierde.
+    if _prj_ajeno(ruta):
+        gdf = gdf.set_crs(None, allow_override=True)
     gdf.attrs["ruta"] = str(ruta)
     if crs is not None:
-        if gdf.crs is not None and not gdf.crs.equals(crs):
+        # sin mirar el orden de los ejes: un .prj de ESRI en grados los declara al revés
+        if gdf.crs is not None and not gdf.crs.equals(crs, ignore_axis_order=True):
             raise ValueError(
-                f"'{ruta}' ya trae CRS {gdf.crs} y se pidió crs={crs}; "
+                f"'{ruta}' ya trae CRS {_crs_corto(gdf.crs)} y se pidió crs={crs}; "
                 "crs= asigna, no reproyecta: usa reproyectar después de cargar"
             )
         gdf = gdf.set_crs(crs, allow_override=True)
@@ -667,6 +705,13 @@ def _leer_tabla(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
     with _traducir_errores(ruta):  # lo común: el archivo abierto en Excel
         df = _leer_xlsx(ruta, **kw) if ext == ".xlsx" else _leer_csv(ruta, **kw)
     df.columns = [str(c) for c in df.columns]  # un encabezado 2026 de Excel es int
+    # pandas ya numera los repetidos, salvo 2026 (número) junto a '2026' (texto)
+    repetidos = df.columns[df.columns.duplicated()].unique().tolist()
+    if repetidos:
+        raise ValueError(
+            f"'{ruta}' tiene columnas con el mismo encabezado: {repetidos}. Cámbiale el "
+            "nombre a una en el archivo"
+        )
     return df
 
 
@@ -1748,9 +1793,18 @@ def _escribir_xlsx(tabla: pd.DataFrame, ruta: str | PathLike[str], hoja: str) ->
             )
             tabla.isetitem(i, serie.dt.tz_localize(None))
         elif not pd.api.types.is_numeric_dtype(serie):
+            largos = serie.map(lambda v: isinstance(v, str) and len(v) > 32_767)
+            if largos.any():
+                print(
+                    f"Aviso exportar_tabla: {int(largos.sum())} texto(s) de '{col}' pasan de "
+                    "32 767 caracteres, lo que cabe en una celda de Excel, y salen "
+                    "cortados: en .csv salen completos"
+                )
             # caracteres de control: openpyxl los rechaza y cae el archivo entero
             limpia = serie.map(
-                lambda v: ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v
+                lambda v: (
+                    ILLEGAL_CHARACTERS_RE.sub("", v)[:32_767] if isinstance(v, str) else v
+                )
             )
             tabla.isetitem(i, limpia)
     if len(tabla) >= 1_048_576 or len(tabla.columns) > 16_384:
@@ -2773,6 +2827,9 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     - `xy`: columnas X e Y sugeridas por nombre (`x`, `este`, `lon`... /
       `y`, `norte`, `lat`..., también `POINT_X`, `X_UTM` o `Este (m)`); None en
       la que no se reconoce, para que la elija el usuario.
+      Un .csv con columna `WKT` y sin X/Y reconocidas no es una tabla sino una
+      capa, como la lee `cargar`: trae sus `tipos` y su `extension`, y NO trae
+      `xy`. Si ningún WKT se puede leer, vuelve a ser tabla.
     - `columnas_lon` / `columnas_lat`: numéricas con |valor| <= 180 / <= 90
       en la muestra. "En grados" es `x in columnas_lon and y in columnas_lat`.
       ponytail: es solo un rango; una malla local de valores chicos también
@@ -2782,7 +2839,11 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     _exigir_vectorial(ruta)
     ext = os.path.splitext(str(ruta))[1].lower()
     if ext in _EXT_TABLA | {".xls"}:
-        return _cabecera_tabla(ruta)
+        tabla = _cabecera_tabla(ruta)
+        con_wkt = any(c.strip().lower() == "wkt" for c in tabla["campos"])
+        if ext != ".csv" or None not in tabla["xy"] or not con_wkt:
+            return _reportar_tabla(ruta, tabla)
+        # sin X/Y y con columna WKT es una capa, y así la lee `cargar`: sigue abajo
 
     from pyogrio import read_dataframe, read_info  # ya viene con geopandas
 
@@ -2813,6 +2874,10 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         if not tipos and n and declarado is not None:  # el driver no lo declara
             geoms = read_dataframe(ruta, layer=capa, columns=[])
             tipos = set(geoms.geom_type.dropna().str.replace("Multi", "", regex=False))
+    if ext == ".csv" and not tipos:
+        # ningún WKT válido, sin filas, o un CSV que GDAL no entiende (`sep=;`,
+        # UTF-16): solo queda elegir X e Y
+        return _reportar_tabla(ruta, tabla)
     campos = [str(c) for c in info["fields"]]
     if ext in (".kml", ".kmz") and n:
         # El esquema de LIBKML trae id, timestamp, tessellate... y la tabla de
@@ -2822,6 +2887,8 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         geoms = _leer(ruta, capa=capa)
         campos = [str(c) for c in geoms.columns if c != geoms.geometry.name]
     crs = CRS.from_user_input(info["crs"]) if info["crs"] else None
+    if _prj_ajeno(ruta):
+        crs = None
     limites = info.get("total_bounds")
     extension = (
         tuple(float(v) for v in limites)
@@ -2858,7 +2925,7 @@ def _cabecera_tabla(ruta: str | PathLike[str]) -> dict[str, Any]:
             lon.add(c)
             if v.abs().max() <= 90:
                 lat.add(c)
-    cabecera = {
+    return {
         "capas": [],
         "capa": None,
         "campos": campos,
@@ -2871,9 +2938,17 @@ def _cabecera_tabla(ruta: str | PathLike[str]) -> dict[str, Any]:
         "columnas_lon": lon,
         "columnas_lat": lat,
     }
+
+
+def _reportar_tabla(ruta: str | PathLike[str], tabla: dict[str, Any]) -> dict[str, Any]:
+    """`tabla` tal cual, con el reporte de `leer_cabecera`."""
     if _mostrar():
-        print(f"leer_cabecera: '{ruta}' tabla | campos {campos} | xy sugeridas {x}, {y}")
-    return cabecera
+        x, y = tabla["xy"]
+        print(
+            f"leer_cabecera: '{ruta}' tabla | campos {tabla['campos']} | "
+            f"xy sugeridas {x}, {y}"
+        )
+    return tabla
 
 
 def describir(objeto: Any, capa: str | None = None) -> dict[str, Any]:
