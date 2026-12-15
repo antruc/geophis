@@ -367,9 +367,9 @@ def recortar_raster(
             dx = max(0.0, mx0 - rx1, rx0 - mx1)
             dy = max(0.0, my0 - ry1, ry0 - my1)
             raise ValueError(
-                f"la máscara no intersecta el raster '{ruta}'.\n"
-                f"  raster   ({rx0:.0f}, {ry0:.0f}) - ({rx1:.0f}, {ry1:.0f})\n"
-                f"  mascara  ({mx0:.0f}, {my0:.0f}) - ({mx1:.0f}, {my1:.0f})\n"
+                f"la máscara no intersecta el ráster '{ruta}'.\n"
+                f"  ráster   ({rx0:.0f}, {ry0:.0f}) - ({rx1:.0f}, {ry1:.0f})\n"
+                f"  máscara  ({mx0:.0f}, {my0:.0f}) - ({mx1:.0f}, {my1:.0f})\n"
                 f"  separadas {dx / 1000:.1f} km en x y {dy / 1000:.1f} km en y, "
                 f"en {crs}.\n"
                 f"  El CRS ya se alineó aquí, así que no es de proyección: esta "
@@ -466,8 +466,8 @@ def mosaico(
                     for f in fuentes
                 )
                 raise ValueError(
-                    f"ninguna fuente pisa la mascara, en {crs_sal}.\n{cajas}\n"
-                    f"  mascara  ({mx0:.0f}, {my0:.0f}) - ({mx1:.0f}, {my1:.0f})\n"
+                    f"ninguna fuente pisa la máscara, en {crs_sal}.\n{cajas}\n"
+                    f"  máscara  ({mx0:.0f}, {my0:.0f}) - ({mx1:.0f}, {my1:.0f})\n"
                     f"  El CRS ya se alineó aquí: estas escenas no cubren la zona."
                 )
             # bounds pegados a la malla de la primera fuente, para no remuestrear
@@ -2221,6 +2221,9 @@ def poligonizar(
         mascara = np.asarray(mascara).astype(np.uint8)
     geometrias: list[Any] = []
     valores: list[int] = []
+    arr = np.asarray(arr)
+    if arr.dtype == bool:  # rasterio no admite True/False
+        arr = arr.astype(np.uint8)
     for geom, val in _shapes(arr, mask=mascara, transform=transform):
         if val != val:  # NaN: sin dato, no es una clase
             continue
@@ -2283,7 +2286,7 @@ def limpiar_moteado(
         raise ValueError(f"min_pixeles {min_pixeles} debe ser >= 1")
     if not np.issubdtype(np.asarray(arr).dtype, np.integer):
         raise ValueError(
-            f"limpiar_moteado limpia CLASES enteras y llegó un arreglo {np.asarray(arr).dtype}.\n"
+            f"el ráster debe ser de CLASES enteras y llegó uno {np.asarray(arr).dtype}.\n"
             "   Haz: reclasificar_rangos(arr, rangos) antes"
         )
     if mascara is not None:
@@ -2734,7 +2737,7 @@ def reclasificar_rangos(
         print(
             f"Aviso reclasificar_rangos: {sueltas} celda(s) con valor quedan sin "
             f"rango (código {nodata_valor}): hay un hueco entre rangos o valores "
-            "fuera de ellos. Haz contiguos los rangos (el máximo de uno = el "
+            "fuera de ellos. Deja contiguos los rangos (el máximo de uno = el "
             "mínimo del siguiente)"
         )
     return codigos, etiquetas
@@ -2810,11 +2813,11 @@ def resumen_raster(arr: FloatArray, transform: Affine | None = None) -> dict[str
     """
     a = np.asarray(arr, dtype=float)
     if a.size == 0:
-        raise ValueError("raster vacío: 0 celdas")
+        raise ValueError("ráster vacío: 0 celdas")
     nan = np.isnan(a)
     n_nan = int(nan.sum())
     if n_nan == a.size:
-        raise ValueError(f"raster sin datos: las {a.size} celdas son NaN")
+        raise ValueError(f"ráster sin datos: las {a.size} celdas son NaN")
     p5, p50, p95 = np.nanpercentile(a, [5, 50, 95])
     resumen = {
         "n_celdas": int(a.size),
@@ -2905,7 +2908,7 @@ def estadisticas_zonales(
     n_nan = np.bincount(etiquetas[nan], minlength=n + 1)[1:]
     if not n_celdas.any():
         raise ValueError(
-            "ninguna zona cubre un centro de celda: ¿`zonas` en otro CRS que el raster?"
+            "ninguna zona cubre un centro de celda: ¿`zonas` en otro CRS que el ráster?"
         )
     # el NaN se va a la etiqueta 0 (fondo): fuera de todo agregado
     lab = np.where(nan, 0, etiquetas)
@@ -2942,7 +2945,7 @@ def estadisticas_zonales(
         nombres = list(zonas[campo].to_numpy()[sin_celdas][:5])
         print(
             f"Aviso estadisticas_zonales: {int(sin_celdas.sum())} zona(s) sin ninguna celda (más chicas "
-            f"que el píxel o fuera del raster), salen con n_celdas=0 y NaN. "
+            f"que el píxel o fuera del ráster), salen con n_celdas=0 y NaN. "
             f"{campo}: {nombres}"
         )
     return pd.DataFrame(tabla, index=zonas.index)
@@ -2973,9 +2976,7 @@ def alinear_rasters(
     leyenda).
     """
     if not otros:
-        raise ValueError(
-            "alinear_rasters necesita al menos un raster además de la referencia"
-        )
+        raise ValueError("va al menos un ráster además de la referencia")
     arr_ref, tf_ref, crs_ref = referencia
     if crs_ref is None:
         raise ValueError("la referencia no tiene CRS")
@@ -2985,10 +2986,10 @@ def alinear_rasters(
     salida = []
     for i, (arr, tf, crs) in enumerate(otros, start=1):
         if crs is None:
-            raise ValueError(f"el raster {i} de `otros` no tiene CRS")
+            raise ValueError(f"el ráster {i} de `otros` no tiene CRS")
         a = np.asarray(arr, dtype=float)
         if a.ndim != 2:
-            raise ValueError(f"el raster {i} de `otros` debe ser 2D; llegó {a.ndim}D")
+            raise ValueError(f"el ráster {i} de `otros` debe ser 2D; llegó {a.ndim}D")
         destino = np.full(forma, np.nan)
         reproject(
             source=a,
@@ -3040,7 +3041,7 @@ def curvas_de_nivel(
     MDE todo NaN.
     """
     if crs is None:
-        raise ValueError("curvas_de_nivel necesita el CRS del MDE")
+        raise ValueError("falta `crs`: el sistema de coordenadas del MDE")
     if not equidistancia > 0:
         raise ValueError(f"equidistancia {equidistancia} debe ser > 0")
     if transform.b != 0 or transform.d != 0:
@@ -3141,7 +3142,7 @@ def vista_previa(
             res = abs(tf.a) * z.shape[1] / ancho_px
             z, tf = remuestrear(z, tf, CRS.from_epsg(3857), res)
         if np.isnan(z).all():
-            raise ValueError("raster sin datos: todas las celdas son NaN")
+            raise ValueError("ráster sin datos: todas las celdas son NaN")
         p2, p98 = np.nanpercentile(z, [2, 98])
         escala = (z - p2) / (p98 - p2) if p98 > p2 else np.ones_like(z)
         img = np.where(np.isnan(z), 0, 1 + 254 * np.clip(escala, 0, 1)).astype(np.uint8)

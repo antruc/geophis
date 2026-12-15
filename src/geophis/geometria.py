@@ -118,7 +118,7 @@ def disolver(
     if union is None or union.is_empty:
         etiqueta = f" ({campo}={valor!r})" if campo is not None else ""
         raise ValueError(
-            f"disolver(){etiqueta}: la capa no tiene geometría ({len(gdf)} filas, "
+            f"la capa{etiqueta} no tiene geometría ({len(gdf)} filas, "
             "todas vacías o nulas). Revisa el filtro o recorte anterior."
         )
     datos: dict[str, list[Any]] = {"geometry": [union]}
@@ -271,7 +271,7 @@ def fusionar(capas: Iterable[gpd.GeoDataFrame]) -> gpd.GeoDataFrame:
     """
     capas = list(capas)
     if not capas:
-        raise ValueError("fusionar recibió una lista vacía")
+        raise ValueError("`capas` está vacía: pasa al menos una capa")
     if any(c.crs != capas[0].crs for c in capas[1:]):
         raise ValueError("las capas tienen CRS distintos; reproyecta antes de fusionar")
     col_geom = capas[0].geometry.name
@@ -306,7 +306,7 @@ def resolver_por_prioridad(capas: Iterable[gpd.GeoDataFrame]) -> gpd.GeoDataFram
     """
     capas = list(capas)
     if not capas:
-        raise ValueError("resolver_por_prioridad recibió una lista vacía")
+        raise ValueError("`capas` está vacía: pasa al menos una capa")
     resultado = [capas[0]]
     acumulado = unary_union(capas[0].geometry)
     for capa in capas[1:]:
@@ -393,7 +393,7 @@ def repartir_por_cercania(
     gdf_b = _alinear(gdf_a, gdf_b, "gdf_b")
     if len(gdf_a) != 1 or len(gdf_b) != 1:
         raise ValueError(
-            f"repartir_por_cercania espera una entidad por capa (recibió "
+            f"va una sola entidad por capa (recibió "
             f"{len(gdf_a)} y {len(gdf_b)}); disuélvelas antes con disolver()"
         )
     if resolucion <= 0:
@@ -454,6 +454,17 @@ def repartir_por_cercania(
     return salida_a, salida_b, fusionar([trozos_a, trozos_b])
 
 
+def _agrupar(gdf: gpd.GeoDataFrame, campo: str) -> list[tuple[Any, gpd.GeoDataFrame]]:
+    """Los grupos de `puntos_a_linea` y `puntos_a_poligono`, en el orden de las filas."""
+    try:
+        return list(gdf.groupby(campo, sort=False))
+    except TypeError as e:  # un GeoJSON puede traer una lista en cada fila
+        raise ValueError(
+            f"no se puede agrupar por '{campo}': cada fila trae una lista y no un "
+            "valor suelto; elige otro campo"
+        ) from e
+
+
 def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDataFrame:
     """Une los puntos de la capa en una línea, en el orden en que vienen.
 
@@ -484,7 +495,7 @@ def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDa
         geoms = [_linea(gdf)]
         datos: dict[str, list[Any]] = {}
     else:
-        grupos = list(gdf.groupby(campo, sort=False))
+        grupos = _agrupar(gdf, campo)
         geoms = [_linea(sub) for _, sub in grupos]
         datos = {campo: [clave for clave, _ in grupos]}
     return gpd.GeoDataFrame(datos, geometry=geoms, crs=gdf.crs)
@@ -533,6 +544,7 @@ def puntos_a_poligono(
     gdf = _multipunto_a_puntos(
         gdf, "puntos_a_poligono: los multipuntos se separan en puntos sueltos"
     )
+    _exigir_puntos(gdf, "gdf", None)
     crs_original = None
     if forma == "concava":
         _exigir_crs(gdf, "gdf")
@@ -615,7 +627,7 @@ def puntos_a_poligono(
         geoms = [_poligono(gdf, "la capa")]
         datos: dict[str, list[Any]] = {}
     else:
-        grupos = list(gdf.groupby(campo, sort=False))
+        grupos = _agrupar(gdf, campo)
         geoms = [_poligono(sub, f"el grupo {campo} = {clave}") for clave, sub in grupos]
         datos = {campo: [clave for clave, _ in grupos]}
     res = gpd.GeoDataFrame(datos, geometry=geoms, crs=gdf.crs)
@@ -1848,9 +1860,7 @@ def puntos_sobre_linea(
     _nulas(gdf, "gdf")
     tipos = set(_tipos(lineas)) - {"LineString"}
     if tipos:
-        raise ValueError(
-            f"puntos_sobre_linea espera líneas; la capa trae {sorted(tipos)}"
-        )
+        raise ValueError(f"la capa debe ser de líneas y trae {sorted(tipos)}")
     c_cad, c_id = nombre_campo_libre(gdf, "CADENA_M"), nombre_campo_libre(gdf, "ID_LINEA")
     filas: list[int] = []
     cadenas: list[float] = []
@@ -1925,11 +1935,13 @@ def thiessen(puntos: gpd.GeoDataFrame, zona: gpd.GeoDataFrame) -> gpd.GeoDataFra
     zona = _alinear(puntos, zona)
     _exigir_proyectado(puntos, "puntos")
     if len(puntos) == 0 or len(zona) == 0:
-        raise ValueError("thiessen necesita puntos y zona no vacíos")
+        raise ValueError("la capa de puntos o la zona no tienen ninguna entidad")
     _nulas(puntos, "puntos")
     tipos = set(_tipos(puntos)) - {"Point"}
     if tipos:
-        raise ValueError(f"thiessen espera puntos; la capa trae {sorted(tipos)}")
+        raise ValueError(
+            f"la capa de puntos debe ser solo de puntos y trae {sorted(tipos)}"
+        )
     duplicados = puntos.geometry.to_wkb().duplicated(keep=False)
     if duplicados.any():
         dup = puntos[duplicados.values]
@@ -1983,11 +1995,13 @@ def partir_por_linea(
     lineas = _alinear(poligonos, lineas)
     tipos = set(_tipos(lineas)) - {"LineString", "MultiLineString"}
     if tipos:
-        raise ValueError(f"partir_por_linea espera líneas; `lineas` trae {sorted(tipos)}")
+        raise ValueError(
+            f"las líneas de corte deben ser líneas y la capa trae {sorted(tipos)}"
+        )
     tipos = set(_tipos(poligonos)) - {"Polygon", "MultiPolygon"}
     if tipos:
         raise ValueError(
-            f"partir_por_linea parte polígonos; `poligonos` trae {sorted(tipos)}"
+            f"la capa que se parte debe ser de polígonos y trae {sorted(tipos)}"
         )
     if len(poligonos) == 0 or len(lineas) == 0:
         return poligonos.copy()
@@ -2343,6 +2357,7 @@ def subdividir_por_area(
         # las filas que no se partieron, una columna a medias que suma mal
         salida[campo_area] = (salida.geometry.area / 10000).round(_DECIMALES_AREA)
     elif nuevas.any():
+        salida[campo_area] = salida[campo_area].astype(float)  # puede venir entero
         salida.loc[nuevas, campo_area] = np.asarray(areas)[nuevas]
     # cubre los dos atajos de `_bisectar`: el tope de niveles y el corte fallido
     grandes = sum(p.area / 10000 > area_max_ha for p in piezas)

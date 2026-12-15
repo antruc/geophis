@@ -3,10 +3,12 @@
 import errno
 import os
 import pkgutil
+import re
 import traceback
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 from rasterio.transform import from_origin
 from shapely.geometry import LineString, Point, Polygon, box
@@ -543,3 +545,114 @@ def test_ruta_larga_en_windows_no_dice_que_no_existe(monkeypatch, tmp_path):
     monkeypatch.setattr(_rutas, "_largas_activas", lambda: True)
     with pytest.raises(FileNotFoundError, match="no existe el archivo"):
         geo.cargar(larga)
+
+
+@pytest.mark.parametrize(
+    "campos, mensaje",
+    [
+        ({"fid": [1, 1]}, "valores repetidos"),
+        ({"fid": ["001", "002"]}, "no admite el campo 'fid'"),
+        ({"x": [1, 2], "X": [1, 2]}, "no admite el campo 'X'"),
+        ({"geom": [1, 2]}, "no admite el campo 'geom'"),
+        ({"d": pd.to_timedelta([1, 2], unit="h")}, "un tipo que el formato no guarda"),
+        ({"n": np.array([2**63 + 5, 1], dtype="uint64")}, "enteros de 19 cifras"),
+    ],
+)
+def test_campos_que_un_gpkg_no_admite_en_espanol(tmp_path, campos, mensaje):
+    """GDAL decía `UNIQUE constraint failed` o `Error adding field`, en inglés."""
+    g = gpd.GeoDataFrame(campos, geometry=[Point(1, 2), Point(3, 4)], crs=UTM)
+    with pytest.raises(ValueError, match=mensaje) as e:
+        geo.guardar(g, tmp_path / "s.gpkg")
+    assert "GDAL no pudo" not in str(e.value) and e.value.original
+    assert not (tmp_path / "s.gpkg").exists()
+
+
+def test_nombres_de_campo_repetidos_o_numericos(tmp_path):
+    g = gpd.GeoDataFrame({"a": [1], 2026: [2]}, geometry=[Point(1, 2)], crs=UTM)
+    assert "2026" in geo.cargar(geo.guardar(g, tmp_path / "n.gpkg")).columns
+    g.columns = ["a", "a", "geometry"]
+    with pytest.raises(ValueError, match="dos campos con el mismo nombre"):
+        geo.guardar(g, tmp_path / "r.gpkg")
+    assert geo.exportar_tabla(g, tmp_path / "r.xlsx")
+
+
+_CURVAS = gpd.GeoDataFrame(
+    {"cota": ["x", "y"]}, geometry=[LineString([(0, 0), (9, 9)])] * 2, crs=UTM
+)
+_NULA = gpd.GeoDataFrame({"n": [1, 2]}, geometry=[box(0, 0, 9, 9), None], crs=UTM)
+_MIXTA = gpd.GeoDataFrame(geometry=[box(0, 0, 9, 9), Point(1, 1)], crs=UTM)
+
+
+@pytest.mark.parametrize(
+    "llamada, mensaje",
+    [
+        (lambda: geo.fusionar([None]), "`capas` debe ser una lista"),
+        (lambda: geo.unir_campo(_NULA, 5, "n"), "`tabla` debe ser una tabla"),
+        (lambda: geo.describir(_NULA.geometry), "`objeto` debe ser una capa"),
+        (lambda: geo.acumulacion_flujo(None, None), "`grid` debe ser el `grid` que"),
+        (lambda: geo.umbral_celdas(float("inf"), 5), "es infinito"),
+        (lambda: geo.calcular_superficie(_NULA, decimales=2.5), "un número entero"),
+        (lambda: geo.union_espacial(_NULA, _NULA, como="x"), "`como` no es válido"),
+        (lambda: geo.reparar_geometrias(_NULA), "1 entidad.es. sin geometría"),
+        (lambda: geo.intersecar(_MIXTA, _NULA.iloc[:1]), "mezcla tipos de geometría"),
+        (lambda: geo.interpolar_mde(_CURVAS, "cota", 5, 10, 5), "el campo 'cota' trae"),
+        (lambda: geo.calcular_campo(_NULA, "v", "n * zz"), "una columna que no existe"),
+        (lambda: geo.estadisticas_de_resumen(_NULA, por="n"), "agrupar por un campo 'n'"),
+    ],
+)
+def test_mas_errores_de_dependencias_en_espanol(llamada, mensaje):
+    with pytest.raises(ValueError, match=mensaje) as e:
+        llamada()
+    assert not re.search(r"\b(the|must|object|not)\b", str(e.value))
+
+
+def test_los_patrones_de_texto_compilan():
+    """Uno mal escrito tumbaría la envoltura justo al traducir otro error."""
+    from geophis._errores import _TEXTOS_ES
+
+    for patron in _TEXTOS_ES:
+        re.compile(patron)
+
+
+def test_archivos_de_entrada_que_no_se_pueden_leer(tmp_path, monkeypatch):
+    clave = tmp_path / "clave.xlsx"  # con contraseña Excel lo guarda en un OLE
+    clave.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 600)
+    with pytest.raises(ValueError, match="tiene contraseña"):
+        geo.leer_cabecera(clave)
+
+    shp = tmp_path / "c.shp"
+    gpd.GeoDataFrame({"a": ["Peña"]}, geometry=[Point(1, 2)], crs=UTM).to_file(
+        shp, encoding="cp1252"
+    )
+    shp.with_suffix(".cpg").write_text("UTF-8")
+    with pytest.raises(ValueError, match="no está en la codificación que declara"):
+        geo.cargar(shp)
+
+    dbf = shp.with_suffix(".dbf")
+    dbf.write_bytes(dbf.read_bytes()[:-60])
+    with pytest.raises(ValueError, match="dañado o incompleto"):
+        geo.cargar(shp)
+
+    csv = tmp_path / "abierto.csv"
+    csv.write_text("x,y\n1,2\n")
+
+    def ocupado(*a, **k):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(geo.archivo, "_leer_csv", ocupado)
+    with pytest.raises(PermissionError, match="abierto en otro programa"):
+        geo.leer_cabecera(csv)
+
+
+def test_xlsx_con_mas_filas_de_las_que_caben(tmp_path):
+    with pytest.raises(ValueError, match="guárdala en .csv"):
+        geo.exportar_tabla(pd.DataFrame({"a": range(1_048_576)}), tmp_path / "g.xlsx")
+    assert not list(tmp_path.iterdir())
+
+
+def test_quemar_cauces_admite_un_mde_entero():
+    """Un MDE de INEGI viene en enteros y numpy no restaba en el sitio."""
+    mde = np.full((4, 4), 100, dtype="int16")
+    tf = from_origin(0, 4, 1, 1)
+    cauce = gpd.GeoDataFrame(geometry=[LineString([(0, 2.5), (4, 2.5)])], crs=UTM)
+    assert geo.quemar_cauces(mde, cauce, tf, 1.5)[0].min() == 98.5

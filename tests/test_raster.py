@@ -344,7 +344,7 @@ def test_recortar_raster_fuera_dice_LAS_DOS_CAJAS_y_no_solo_que_fallo(tmp_path):
     with pytest.raises(ValueError) as exc:
         geo.recortar_raster(ruta, _gdf_box(600000, 1999998, 600002, 2000000))
     msg = str(exc.value)
-    assert "raster" in msg and "mascara" in msg  # las dos cajas, no una
+    assert "ráster" in msg and "máscara" in msg  # las dos cajas, no una
     assert "km en x" in msg and "km en y" in msg  # cuanto, no solo que si
     assert "no es de proyección" in msg  # la causa que hay que descartar
 
@@ -1449,7 +1449,7 @@ def test_alinear_rasters_medio_pixel():
     (b_al,) = geo.alinear_rasters((a, tf_a, UTM), (b, tf_b, UTM))
     assert b_al.shape == a.shape
     assert np.allclose((a - b_al)[:, 1:], 0)
-    with pytest.raises(ValueError, match="al menos un raster"):
+    with pytest.raises(ValueError, match="al menos un ráster"):
         geo.alinear_rasters((a, tf_a, UTM))
 
 

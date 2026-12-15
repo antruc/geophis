@@ -478,3 +478,153 @@ def test_los_demas_formatos_avisan_de_las_defectuosas(tmp_path, gdf, capsys, ext
     assert aviso.count("1 de 3 geometrías vienen defectuosas de origen") == 1
     geo.guardar(gdf(buena, None, crs=4326), tmp_path / f"b.{ext}")
     assert "defectuosas" not in capsys.readouterr().out
+
+
+def _tabla(tmp_path, datos, nombre="t.csv"):
+    ruta = tmp_path / nombre
+    if isinstance(datos, dict):
+        pd.DataFrame(datos).to_excel(ruta, index=False)
+    else:
+        ruta.write_bytes(datos if isinstance(datos, bytes) else datos.encode("utf-8"))
+    return ruta
+
+
+@pytest.mark.parametrize(
+    "cabecera, xy",
+    [
+        ("id,POINT_X,POINT_Y", ("POINT_X", "POINT_Y")),
+        ("id,X_UTM,Y_UTM", ("X_UTM", "Y_UTM")),
+        ("id,coord_x,coord_y", ("coord_x", "coord_y")),
+        ("id,utm_e,utm_n", ("utm_e", "utm_n")),
+        ("id,Este (m),Norte (m)", ("Este (m)", "Norte (m)")),
+        ("id,E,N", ("E", "N")),
+        ("id,long_dd,lat_dd", ("long_dd", "lat_dd")),
+        ("LON,POINT_X,POINT_Y", ("POINT_X", "POINT_Y")),  # nunca una de cada pareja
+        ("id,N,clase", (None, None)),  # N sola suele ser un conteo
+        ("id,este,clase", ("este", None)),
+    ],
+)
+def test_xy_sugeridas_o_ninguna(tmp_path, cabecera, xy):
+    """Antes caía en la primera columna libre: `id` salía como X sin aviso."""
+    assert geo.leer_cabecera(_tabla(tmp_path, cabecera + "\n1,2,3\n"))["xy"] == xy
+
+
+def test_fila_con_un_campo_de_mas_no_corre_las_columnas(tmp_path):
+    """pandas tomaba la primera columna como índice: POINT (2270000 15) sin aviso."""
+    coma = _tabla(tmp_path, "id,x,y\n1,500000,2270000,\n2,500100,2270100,\n")
+    assert geo.cargar_puntos(coma, epsg=32613).geometry.iloc[0] == Point(500000, 2270000)
+    with pytest.raises(ValueError, match="más campos que el encabezado"):
+        geo.cargar_puntos(_tabla(tmp_path, "id,x,y\n1,500000,2270000,15\n"), epsg=32613)
+    with pytest.raises(ValueError, match="línea 3 trae 5 campos y se esperaban 3"):
+        geo.cargar_puntos(_tabla(tmp_path, "id,x,y\n1,2,3\n1,2,3,4,5\n"), epsg=32613)
+    with pytest.raises(ValueError, match="está vacío"):
+        geo.cargar_puntos(_tabla(tmp_path, ""), epsg=32613)
+
+
+@pytest.mark.parametrize("nombre", ["t.csv", "t.xlsx"])
+def test_claves_con_ceros_y_na_se_conservan(tmp_path, nombre):
+    datos = {"k": ["007", "012"], "t": ["NA", "None"], "x": [0.5, 1], "y": [0, 1]}
+    ruta = tmp_path / nombre
+    tabla = pd.DataFrame(datos)
+    tabla.to_csv(ruta, index=False) if nombre == "t.csv" else tabla.to_excel(
+        ruta, index=False
+    )
+    g = geo.cargar_puntos(ruta, epsg=32613)
+    assert list(g["k"]) == ["007", "012"] and list(g["t"]) == ["NA", "None"]
+    assert list(g.geometry) == [Point(0.5, 0), Point(1, 1)]
+    assert len(geo.unir_campo(g[["k", "geometry"]], ruta, "k")) == 2
+
+
+def test_na_en_columna_numerica_es_vacio(tmp_path):
+    g = geo.cargar_puntos(_tabla(tmp_path, "x,y,v\n1,2,5\n3,4,NA\n"), epsg=32613)
+    assert g["v"].iloc[0] == 5 and pd.isna(g["v"].iloc[1])
+
+
+def test_excel_que_mezcla_clave_en_texto_y_numero(tmp_path):
+    datos = {"x": [1, 2], "y": [1, 2], "k": ["007", 12], 2026: [1, 2]}
+    sal = tmp_path / "s.gpkg"
+    geo.convertir(_tabla(tmp_path, datos, "t.xlsx"), sal, x="x", y="y", crs=32613)
+    g = geo.cargar(sal)
+    assert list(g["k"]) == ["007", "12"] and "2026" in g.columns  # encabezado numérico
+
+
+def test_orden_con_ceros_a_la_izquierda_es_numerico(tmp_path):
+    """Como texto, `100` iría antes que `11` y la línea saldría cruzada."""
+    ruta = _tabla(tmp_path, "x,y,n\n1,0,100\n2,0,01\n3,0,11\n")
+    assert list(geo.cargar_puntos(ruta, epsg=32613, orden="n")["n"]) == [
+        "01",
+        "11",
+        "100",
+    ]
+    g = geo.ordenar_filas(geo.cargar_puntos(ruta, epsg=32613), "n")
+    assert list(g["n"]) == ["01", "11", "100"]
+
+
+@pytest.mark.parametrize(
+    "datos, nombre",
+    [
+        ("x;y\n500000.5;2270000.5\n", "t.csv"),
+        ("x\ty\n500000,5\t2270000,5\n", "t.csv"),
+        ("x|y\n500000.5|2270000.5\n", "t.csv"),
+        ("sep=;\nx;y\n500000,5;2270000,5\n", "t.csv"),
+        ("x\ty\n500000,5\t2270000,5\n".encode("utf-16"), "t.csv"),
+        ({"x": ["500000,5"], "y": ["2270000,5"]}, "t.xlsx"),
+    ],
+)
+def test_decimal_y_separador_salen_de_los_datos(tmp_path, datos, nombre):
+    g = geo.cargar_puntos(_tabla(tmp_path, datos, nombre), epsg=32613)
+    assert g.geometry.iloc[0] == Point(500000.5, 2270000.5)
+    assert g["x"].iloc[0] == 500000.5  # la columna también es número
+
+
+def test_decimal_ambiguo(tmp_path):
+    # con `;` la coma sigue siendo decimal, también con tres cifras
+    g = geo.cargar_puntos(_tabla(tmp_path, "x;y\n-104,523;20,512\n"), epsg=4326)
+    assert g.geometry.iloc[0] == Point(-104.523, 20.512)
+    # `"1,2"` entre comillas en un CSV de comas es una lista, no 1.2
+    g = geo.cargar_puntos(_tabla(tmp_path, 'x,y,r\n1,2,"1,2"\n'), epsg=32613)
+    assert g["r"].iloc[0] == "1,2"
+    miles = _tabla(tmp_path, 'x,y\n"500,000","2,270,000"\n')
+    with pytest.raises(ValueError, match="separador de miles"):
+        geo.cargar_puntos(miles, epsg=32613)
+
+
+def test_coordenada_ilegible_queda_nula_y_avisa(tmp_path, capsys):
+    ruta = _tabla(tmp_path, "x,y\n1,2\ns/d,3\n,4\n")
+    g = geo.cargar_puntos(ruta, epsg=32613)
+    assert list(g.geometry.isna()) == [False, True, True] and g["x"].iloc[1] == "s/d"
+    salida = capsys.readouterr().out
+    # Nahual busca "sin coordenada" para enseñar el aviso
+    assert "1 fila(s) sin coordenada legible en 'x' o 'y' ('s/d')" in salida
+    assert "1 fila(s) sin coordenada en" in salida
+    with pytest.raises(ValueError, match="ninguna fila"):
+        geo.cargar_puntos(_tabla(tmp_path, "x,y\ns/d,2\n"), epsg=32613)
+
+
+def test_columna_geometry_avisa(tmp_path, capsys):
+    geo.cargar_puntos(_tabla(tmp_path, "x,y,geometry\n1,2,a\n"), epsg=32613)
+    assert "la columna 'geometry' del archivo se pierde" in capsys.readouterr().out
+
+
+def test_tabla_lleva_la_elevacion(tmp_path, gdf, capsys):
+    g = gdf(Point(1, 2, 1500), Point(3, 4))
+    t = pd.read_csv(geo.guardar(g, tmp_path / "z.csv"))
+    assert t["Z"].iloc[0] == 1500 and pd.isna(t["Z"].iloc[1])
+    assert "Z" not in pd.read_csv(geo.guardar(gdf(Point(1, 2)), tmp_path / "p.csv"))
+    capsys.readouterr()
+    igual = gdf(Point(1, 2, 1500)).assign(Z=1500)
+    geo.guardar(igual, tmp_path / "i.csv")
+    assert "se reemplaza" not in capsys.readouterr().out
+    geo.guardar(igual.assign(Z=7), tmp_path / "d.csv")
+    assert "la columna 'Z' se reemplaza" in capsys.readouterr().out
+
+
+def test_xlsx_admite_zona_control_y_formula(tmp_path, gdf, capsys):
+    g = gdf(Point(1, 2)).assign(
+        f=pd.to_datetime(["2024-01-01T10:00:00Z"]), c="a\x0bb", e="=1+1"
+    )
+    t = pd.read_excel(geo.guardar(g, tmp_path / "t.xlsx"))
+    assert t["f"].iloc[0] == pd.Timestamp("2024-01-01 10:00")
+    assert t["c"].iloc[0] == "ab" and t["e"].iloc[0] == "=1+1"
+    assert "Excel no guarda zona horaria" in capsys.readouterr().out
+    assert g["c"].iloc[0] == "a\x0bb"  # la capa del usuario no se toca

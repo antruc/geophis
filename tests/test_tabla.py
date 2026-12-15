@@ -156,7 +156,7 @@ def test_unir_tabla_revienta_y_nombra_los_dos_tipos_si_no_casa_nada(capa):
     la libreria, que es el unico que dice que hacer.
     """
     tabla = pd.DataFrame({"ID": ["1", "2", "3"], "PROPIETARIO": ["x", "y", "z"]})
-    with pytest.raises(ValueError, match="no caso ninguna fila") as e:
+    with pytest.raises(ValueError, match="no casó ninguna fila") as e:
         geo.unir_campo(capa, tabla, "ID")
     texto = str(e.value)
     assert "tipo int64" in texto and "tipo str" in texto

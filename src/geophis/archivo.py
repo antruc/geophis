@@ -445,28 +445,113 @@ def _crs_corto(crs: Any) -> str:
     return f"EPSG:{epsg}" if epsg else f"{crs.name} (sin código EPSG)"
 
 
-def _leer_csv(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
-    """CSV como lo exporta Excel: separador `,`, `;` o tabulador; UTF-8 o cp1252.
+# Lo que pandas lee como vacío, menos `NA` y `None`: en una columna de texto son
+# una clave o un nombre, y borrarlos no avisa. En una numérica sí son vacío.
+_NULOS = ["", "#N/A", "#NA", "N/A", "n/a", "NaN", "nan", "NULL", "null", "<NA>"]
 
-    El separador sale de la cabecera. Con `;` el decimal es la coma, que es lo
-    que escribe Excel en español (`500000,5`). La codificación se prueba en
-    orden: UTF-8 (con o sin el BOM de "CSV UTF-8") y si no cp1252, el "CSV" a
-    secas de Excel en Windows (`Peña`, `€`). `kw` pasa a `pd.read_csv`.
+# `1,234` o `1.234.567`: no se sabe si es decimal o separador de miles
+_MILES = r"[+-]?\d{1,3}(?:[.,]\d{3})+"
+
+
+def _con_ceros(t: pd.Series) -> bool:
+    """True si algún texto empieza con cero y otro dígito: `007` es una clave."""
+    return bool(t.str.match(r"\s*[+-]?0\d").any())
+
+
+def _a_numero(s: pd.Series) -> pd.Series:
+    """Columna a número, con punto o coma decimal; lo que no se lee queda nulo.
+
+    La coma cuenta como decimal si algún valor de la columna no puede ser de
+    miles (`500000,5`). Si todos son ambiguos (`1,234`) quedan nulos: es mejor
+    que adivinar una coordenada.
     """
-    for cod in ("utf-8-sig", "cp1252"):
+    if pd.api.types.is_numeric_dtype(s):
+        return s.where(np.isfinite(s)) if s.dtype.kind == "f" else s  # `inf` no es dato
+    t = s.dropna().astype(str).str.strip()
+    num = pd.to_numeric(t, errors="coerce").astype(float)
+    if t.str.contains(",", regex=False).any():
+        num[t.str.fullmatch(_MILES)] = np.nan  # junto a una coma, `500.000` es de miles
+        coma = t.str.fullmatch(r"[+-]?\d*,\d+")
+        if (coma & ~t.str.fullmatch(_MILES)).any():
+            num[coma] = t[coma].str.replace(",", ".", regex=False).astype(float)
+    return num.where(np.isfinite(num)).reindex(s.index)
+
+
+def _leer_csv(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
+    """CSV como lo exporta Excel: separador `,`, `;`, tabulador o `|`; UTF-8 o cp1252.
+
+    El separador sale de la cabecera, o de la línea `sep=;` si la trae. Con `;`
+    el decimal es la coma, que es lo que escribe Excel en español (`500000,5`);
+    con `;` y con tabulador se acepta también el otro si los datos no dejan
+    duda. La codificación: UTF-16 si trae su BOM ("Texto Unicode" de Excel),
+    UTF-8 (con o sin BOM) y si no cp1252, el "CSV" a secas de Excel en Windows
+    (`Peña`, `€`). Una columna con ceros a la izquierda (`007`) queda como
+    texto. `kw` pasa a `pd.read_csv`.
+    """
+    with open(ruta, "rb") as f:
+        utf16 = f.read(2) in (b"\xff\xfe", b"\xfe\xff")
+    for cod in ("utf-16",) if utf16 else ("utf-8-sig", "cp1252"):
         try:
             with open(ruta, encoding=cod, newline="") as f:
                 cabecera = f.readline()
-            try:
-                sep = csv.Sniffer().sniff(cabecera, delimiters=",;\t").delimiter
-            except csv.Error:  # una sola columna
-                sep = ","
-            # ponytail: `;` con punto decimal (500000.5) queda como texto; si
-            # aparece, convertir columnas de texto numérico después de leer
-            decimal = "," if sep == ";" else "."
-            return pd.read_csv(ruta, sep=sep, decimal=decimal, encoding=cod, **kw)
-        except UnicodeDecodeError:
+            declarado = re.fullmatch(r'"?sep=(.)"?[\r\n]*', cabecera, re.IGNORECASE)
+            if declarado:
+                sep = declarado[1]
+            else:
+                try:
+                    sep = csv.Sniffer().sniff(cabecera, delimiters=",;\t|").delimiter
+                except csv.Error:  # una sola columna
+                    sep = ","
+            leer = {
+                "sep": sep,
+                "encoding": cod,
+                "skiprows": 1 if declarado else 0,
+                # sin esto, si las filas traen un campo más que la cabecera pandas
+                # toma la primera columna como índice y corre todas las demás
+                "index_col": False,
+                **kw,
+            }
+            with warnings.catch_warnings():
+                # con index_col=False tira los campos de más y solo avisa
+                warnings.simplefilter("error", pd.errors.ParserWarning)
+                df = pd.read_csv(ruta, decimal="," if sep == ";" else ".", **leer)
+                # segunda lectura: el texto tal cual, que la primera ya perdió
+                crudo = pd.read_csv(
+                    ruta, dtype=str, keep_default_na=False, na_values=_NULOS, **leer
+                )
+        except UnicodeError:
             continue
+        except pd.errors.EmptyDataError as e:
+            raise ValueError(f"'{ruta}' está vacío: no tiene ni encabezado") from e
+        except (pd.errors.ParserError, pd.errors.ParserWarning) as e:
+            m = re.search(r"Expected (\d+) fields in line (\d+), saw (\d+)", str(e))
+            donde = (
+                f"la línea {m[2]} trae {m[3]} campos y se esperaban {m[1]}"
+                if m
+                else "hay filas con más campos que el encabezado, o comillas sin cerrar"
+            )
+            raise ValueError(
+                f"'{ruta}' no se puede leer como tabla: {donde}. Revisa que la primera "
+                "línea sea el encabezado y que los textos con el separador dentro "
+                "vayan entre comillas"
+            ) from e
+        for c in df.columns:
+            texto = crudo[c].dropna()
+            if pd.api.types.is_bool_dtype(df[c]) or texto.empty:
+                continue
+            if _con_ceros(texto):
+                df[c] = crudo[c]
+            elif not pd.api.types.is_numeric_dtype(df[c]) or df[c].isna().all():
+                # Solo `;` y tabulador: con coma, `"1,2"` entre comillas es texto
+                num = _a_numero(df[c]) if sep in ";\t" else None
+                t = df[c].dropna().astype(str).str.strip()
+                partidos = t[t.str.contains("[.,]")]
+                claro = not partidos.str.fullmatch(_MILES).all()
+                if num is not None and claro and num.notna().sum() == len(t):
+                    df[c] = num
+                else:
+                    df[c] = crudo[c]
+        return df
     raise ValueError(
         f"'{ruta}' no es UTF-8 ni cp1252: ábrelo en Excel y guárdalo como "
         "'CSV UTF-8 (delimitado por comas)'"
@@ -478,14 +563,58 @@ def _leer_xlsx(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
 
     Un .xlsx dañado o que no es Excel (un CSV renombrado) da en pandas
     "Excel file format cannot be determined" o BadZipFile, en inglés.
+
+    Las celdas de texto con números pasan a número, salvo que la columna traiga
+    ceros a la izquierda (`007`), igual que en `_leer_csv`.
     """
+    with open(ruta, "rb") as f:
+        # un .xlsx es un zip; con contraseña va dentro de un contenedor OLE, el
+        # mismo de los .xls, y pandas pide instalar otro lector
+        ole = f.read(4) == b"\xd0\xcf\x11\xe0"
+    if ole:
+        raise ValueError(
+            f"'{ruta}' tiene contraseña, o es un .xls con la extensión cambiada: "
+            "ábrelo en Excel y guárdalo como .xlsx sin contraseña"
+        )
     try:
-        return pd.read_excel(ruta, **kw)
-    except (ValueError, zipfile.BadZipFile) as e:
+        df = pd.read_excel(
+            ruta, dtype=object, keep_default_na=False, na_values=_NULOS, **kw
+        )
+    except OSError:
+        raise
+    except Exception as e:  # dañado, openpyxl da KeyError, ParseError, BadZipFile...
         raise ValueError(
             f"'{ruta}' no es un Excel que se pueda leer (dañado o de otro "
             "formato): ábrelo en Excel y guárdalo de nuevo como .xlsx"
         ) from e
+    for c in df.columns:
+        df[c] = df[c].infer_objects()
+        if df[c].hasnans and pd.api.types.infer_dtype(df[c]) == "boolean":
+            df[c] = df[c].astype(float)  # con huecos, 1/0: lo que da pandas sin dtype
+            continue
+        textos = df[c][df[c].map(lambda v: isinstance(v, str))]
+        if textos.empty:
+            continue
+        if _con_ceros(textos):  # `007` texto y 12 número en la misma columna: todo texto
+            df[c] = df[c].map(lambda v: v if pd.isna(v) else str(v))
+            continue
+        sin_na = df[c].mask(df[c].isin(["NA", "None"]))
+        num = pd.to_numeric(sin_na, errors="coerce")
+        if num.notna().any() and num.notna().sum() == sin_na.notna().sum():
+            df[c] = num
+    return df
+
+
+def _clave_orden(s: pd.Series) -> pd.Series:
+    """`01`, `2`, `100` se ordenan como números: como texto, 100 va antes que 2.
+
+    Solo si hay ceros a la izquierda, que es lo que los lectores dejan como
+    texto; un número que el usuario pasó a texto se ordena como texto.
+    """
+    t = s.dropna()
+    if not t.map(lambda v: isinstance(v, str)).all() or t.empty:
+        return s
+    return pd.to_numeric(s) if _con_ceros(t) and t.str.fullmatch(r"\d+").all() else s
 
 
 def _ordenar(
@@ -499,7 +628,9 @@ def _ordenar(
     """
     try:
         # `kind` solo aplica con un campo; con varios pandas ya es estable
-        return df.sort_values(por, ascending=not descendente, kind="stable")
+        return df.sort_values(
+            por, ascending=not descendente, kind="stable", key=_clave_orden
+        )
     except TypeError:
         mezclados = [
             c
@@ -526,7 +657,10 @@ def _leer_tabla(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
             f"'{ruta}' es .xls (Excel 97-2003), que no se lee: ábrelo en Excel "
             "y guárdalo como .xlsx"
         )
-    return _leer_xlsx(ruta, **kw) if ext == ".xlsx" else _leer_csv(ruta, **kw)
+    with _traducir_errores(ruta):  # lo común: el archivo abierto en Excel
+        df = _leer_xlsx(ruta, **kw) if ext == ".xlsx" else _leer_csv(ruta, **kw)
+    df.columns = [str(c) for c in df.columns]  # un encabezado 2026 de Excel es int
+    return df
 
 
 def cargar_puntos(
@@ -555,6 +689,8 @@ def cargar_puntos(
     Devuelve
     --------
     GeoDataFrame de puntos con todas las columnas del archivo como atributos.
+    Una fila sin coordenada, o con una que no se puede leer (`s/d`), queda con
+    geometría nula y avisa; si no se puede leer ninguna, falla.
     """
     _exigir_archivo(ruta)
     if epsg is None:
@@ -578,18 +714,42 @@ def cargar_puntos(
         if orden not in df.columns:
             raise ValueError(f"el archivo no tiene la columna de orden '{orden}'")
         df = _ordenar(df, [orden], False, "cargar_puntos")
-    gdf = gpd.GeoDataFrame(
-        df,
-        geometry=gpd.points_from_xy(df[x], df[y]),
-        crs=epsg,
-    )
+    xs, ys = _a_numero(df[x]), _a_numero(df[y])
+    vacias = (df[x].isna() | df[y].isna()).to_numpy()
+    ilegibles = (xs.isna() & df[x].notna()) | (ys.isna() & df[y].notna())
+    ilegibles = ilegibles.to_numpy()
+    if ilegibles.any():
+        malos = pd.concat([df[x][xs.isna()], df[y][ys.isna()]]).dropna()
+        muestra = ", ".join(repr(str(v)) for v in malos.unique()[:5])
+        if (vacias | ilegibles).all():
+            raise ValueError(
+                f"ninguna fila tiene una coordenada que se pueda leer en '{x}' y '{y}': "
+                f"{muestra}. Revisa que sean las columnas de coordenadas, en números "
+                "sin separador de miles"
+            )
+    for col, num in ((x, xs), (y, ys)):
+        if num.notna().sum() == df[col].notna().sum():
+            df[col] = num  # con alguna ilegible se queda el texto, para verla
+    if "geometry" in df.columns:
+        print(
+            "Aviso cargar_puntos: la columna 'geometry' del archivo se pierde: ese "
+            "nombre es el de la geometría de la capa. Cámbiale el nombre en el archivo "
+            "para conservarla"
+        )
+    gdf = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(xs, ys), crs=epsg)
     # una fila sin coordenada saldria como POINT (nan nan): ni nula ni vacia, asi
     # que `limpiar_vacias` y `describir` no la verian. Nula si la ven.
-    sin_xy = (df[x].isna() | df[y].isna()).to_numpy()
-    if sin_xy.any():
-        gdf.loc[sin_xy, "geometry"] = None
+    gdf.loc[vacias | ilegibles, "geometry"] = None
+    if ilegibles.any():
         print(
-            f"Aviso cargar_puntos: {int(sin_xy.sum())} fila(s) sin coordenada en "
+            f"Aviso cargar_puntos: {int(ilegibles.sum())} fila(s) sin coordenada legible "
+            f"en '{x}' o '{y}' ({muestra}): quedan con geometría nula. Corrígelas en "
+            "el archivo, o quítalas.\n"
+            "   Haz: limpiar_vacias(gdf)"
+        )
+    if (vacias & ~ilegibles).any():
+        print(
+            f"Aviso cargar_puntos: {int((vacias & ~ilegibles).sum())} fila(s) sin coordenada en "
             f"'{x}' o '{y}': quedan con geometría nula.\n"
             "   Haz: limpiar_vacias(gdf) para quitarlas"
         )
@@ -956,7 +1116,7 @@ def guardar(
     """
     if not isinstance(gdf, gpd.GeoDataFrame):
         raise ValueError(
-            f"guardar(capa, ruta): el primero es la capa y llegó {type(gdf).__name__}"
+            f"el primero es la capa y llegó {type(gdf).__name__}; va guardar(capa, ruta)"
         )
     ext = _exigir_salida(ruta, _EXT_VECTOR | _EXT_TABLA | set(_DRIVERS_GEO), "capa")
     if decimales is not None and ext not in _DRIVERS_GEO:
@@ -968,6 +1128,8 @@ def guardar(
         raise ValueError(
             f"guardar: z= solo aplica a .dxf; '{ext}' ya guarda '{z}' como atributo"
         )
+    if not all(isinstance(c, str) for c in gdf.columns):
+        gdf = gdf.rename(columns=str)  # un campo 2026 (int) tumba a pyogrio
     if ext in _EXT_TABLA:
         if anchos:
             _validar_anchos(gdf, anchos, ext)  # falla: solo .shp
@@ -1104,7 +1266,8 @@ def _guardar_tabla(
 
     Una fila lleva una sola coordenada, así que un multipunto sale en una fila
     por punto. Las filas sin geometría no cuentan para decidir si son puntos
-    (`cargar_puntos` las deja nulas) y salen con la coordenada vacía.
+    (`cargar_puntos` las deja nulas) y salen con la coordenada vacía. Si algún
+    punto trae elevación, va en la columna `Z`.
     """
     tipos = set(gdf.geom_type.dropna())
     if tipos and tipos <= {"Point", "MultiPoint"}:
@@ -1115,6 +1278,17 @@ def _guardar_tabla(
             gdf = pd.concat([gdf[con].explode(index_parts=False), gdf[~con]])
             gdf = gdf.sort_index(kind="stable").reset_index(drop=True)
         gdf = calcular_coordenadas(gdf)
+        if gdf.has_z.any():
+            z = gdf.geometry.z.round(2)
+            if "Z" in gdf.columns and not (
+                _a_numero(gdf["Z"]).astype(float).round(2).equals(z)
+            ):
+                print(
+                    "Aviso guardar: la columna 'Z' se reemplaza por la elevación de "
+                    "los puntos, que no coincide.\n"
+                    "   Haz: renombrar_campos(gdf, {'Z': 'Z_ORIGEN'}) antes, para conservarla"
+                )
+            gdf["Z"] = z
     elif tipos:
         print(
             f"Aviso guardar: la tabla lleva solo los atributos; la forma de "
@@ -1549,13 +1723,38 @@ def exportar_tabla(
 
 def _escribir_xlsx(tabla: pd.DataFrame, ruta: str | PathLike[str], hoja: str) -> None:
     """`tabla` a .xlsx con encabezado fijo, anchos por contenido y fechas DD/MM/AAAA."""
-    from openpyxl.utils import get_column_letter  # openpyxl ya es dependencia
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE  # ya es dependencia
+    from openpyxl.utils import get_column_letter
 
+    tabla = tabla.copy()
+    for i, col in enumerate(tabla.columns):  # por posición: puede haber repetidos
+        serie = tabla.iloc[:, i]
+        if isinstance(serie.dtype, pd.DatetimeTZDtype):
+            print(
+                f"Aviso exportar_tabla: Excel no guarda zona horaria; '{col}' queda con "
+                f"la hora de {serie.dt.tz}, sin la zona"
+            )
+            tabla.isetitem(i, serie.dt.tz_localize(None))
+        elif not pd.api.types.is_numeric_dtype(serie):
+            # caracteres de control: openpyxl los rechaza y cae el archivo entero
+            limpia = serie.map(
+                lambda v: ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v
+            )
+            tabla.isetitem(i, limpia)
+    if len(tabla) >= 1_048_576 or len(tabla.columns) > 16_384:
+        raise ValueError(
+            f"la tabla tiene {len(tabla)} filas y {len(tabla.columns)} campos, y en una "
+            "hoja de Excel caben 1 048 575 filas y 16 384 campos: guárdala en .csv"
+        )
     with pd.ExcelWriter(ruta, engine="openpyxl") as libro:
         tabla.to_excel(libro, index=False, sheet_name=hoja, freeze_panes=(1, 0))
         ws = libro.sheets[hoja]
         for i, col in enumerate(tabla.columns, start=1):
-            serie = tabla[col]
+            serie = tabla.iloc[:, i - 1]
+            if serie.map(lambda v: isinstance(v, str) and v.startswith("=")).any():
+                for (celda,) in ws.iter_rows(min_row=2, min_col=i, max_col=i):
+                    if celda.data_type == "f":  # `=1+1` es un texto, no una fórmula
+                        celda.data_type = "s"
             if pd.api.types.is_datetime64_any_dtype(serie):
                 con_hora = (serie.dropna() != serie.dropna().dt.normalize()).any()
                 formato = "DD/MM/YYYY HH:MM:SS" if con_hora else "DD/MM/YYYY"
@@ -2485,9 +2684,38 @@ def listar_capas(ruta: str | PathLike[str]) -> list[str]:
     return nombres
 
 
-# Nombres de columna de coordenadas, en orden de preferencia (en minúsculas).
-_NOMBRES_X = ("x", "este", "easting", "lon", "lng", "long", "longitud", "longitude")
-_NOMBRES_Y = ("y", "norte", "northing", "lat", "latitud", "latitude")
+# Nombres de columna de coordenadas por pares (X, Y), en orden de preferencia.
+_PARES_XY = (
+    (("x",), ("y",)),
+    (("este", "easting"), ("norte", "northing")),
+    (("lon", "lng", "long", "longitud", "longitude"), ("lat", "latitud", "latitude")),
+)
+# Lo que acompaña al nombre: POINT_X (ArcGIS), X_UTM, coord_x, long_dd, Este (m)
+_ADORNOS_XY = re.compile(r"\(.*?\)|\[.*?\]|coordenada|coord|point|punto|utm|dd|[\W_]")
+
+
+def _sugerir_xy(campos: list[str]) -> tuple[str | None, str | None]:
+    """Columnas X e Y por su nombre; None en la que no se reconoce.
+
+    Primero el nombre exacto y luego con adornos (`POINT_X`), siempre en
+    pareja: `LON, POINT_X, POINT_Y` da las dos de ArcGIS y no una de cada una.
+    `E` y `N` solas no dicen nada (`N` suele ser un conteo): solo valen juntas.
+    """
+    exactos: dict[str, str] = {}
+    limpios: dict[str, str] = {}
+    for c in campos:
+        exactos.setdefault(c.strip().lower(), c)
+        limpios.setdefault(_ADORNOS_XY.sub("", c.lower()), c)
+    for nombres in (exactos, limpios):
+        for xs, ys in (*_PARES_XY, (("e",), ("n",))):
+            x = next((nombres[n] for n in xs if n in nombres), None)
+            y = next((nombres[n] for n in ys if n in nombres), None)
+            if x is not None and y is not None:
+                return x, y
+    # sin pareja, cada una por su cuenta y solo con el nombre exacto
+    x = next((exactos[n] for xs, _ in _PARES_XY for n in xs if n in exactos), None)
+    y = next((exactos[n] for _, ys in _PARES_XY for n in ys if n in exactos), None)
+    return x, y
 
 
 def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[str, Any]:
@@ -2521,7 +2749,8 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     es `["Point"]`, `crs`, `epsg`, `n` y `extension` son None, y suma:
 
     - `xy`: columnas X e Y sugeridas por nombre (`x`, `este`, `lon`... /
-      `y`, `norte`, `lat`...); si falta una, la primera columna libre.
+      `y`, `norte`, `lat`..., también `POINT_X`, `X_UTM` o `Este (m)`); None en
+      la que no se reconoce, para que la elija el usuario.
     - `columnas_lon` / `columnas_lat`: numéricas con |valor| <= 180 / <= 90
       en la muestra. "En grados" es `x in columnas_lon and y in columnas_lat`.
       ponytail: es solo un rango; una malla local de valores chicos también
@@ -2598,19 +2827,11 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
 def _cabecera_tabla(ruta: str | PathLike[str]) -> dict[str, Any]:
     """La parte de `leer_cabecera` para .csv / .xlsx: muestra de 200 filas."""
     muestra = _leer_tabla(ruta, nrows=200)
-    muestra.columns = [str(c) for c in muestra.columns]
     campos = list(muestra.columns)
-    bajas = {c.strip().lower(): c for c in campos}
-    x = next((bajas[n] for n in _NOMBRES_X if n in bajas), None)
-    y = next((bajas[n] for n in _NOMBRES_Y if n in bajas), None)
-    libres = [c for c in campos if c not in (x, y)]
-    if x is None and libres:
-        x = libres.pop(0)
-    if y is None and libres:
-        y = libres.pop(0)
+    x, y = _sugerir_xy(campos)
     lon, lat = set(), set()
     for c in campos:
-        v = pd.to_numeric(muestra[c], errors="coerce").dropna()
+        v = _a_numero(muestra[c]).dropna()
         if len(v) and v.abs().max() <= 180:
             lon.add(c)
             if v.abs().max() <= 90:

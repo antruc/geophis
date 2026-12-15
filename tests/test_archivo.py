@@ -416,7 +416,7 @@ def test_leer_cabecera_tablas(tmp_path):
         tmp_path / "p.xlsx",
     )
     c = geo.leer_cabecera(xlsx)
-    assert c["xy"] == ("a", "b") and c["columnas_lat"] == {"a", "b"}
+    assert c["xy"] == (None, None) and c["columnas_lat"] == {"a", "b"}
 
     roto = tmp_path / "roto.xlsx"
     roto.write_bytes(b"xx")

@@ -7,6 +7,7 @@ las dos están en la misma capa: no pueden importarse entre sí.
 import difflib
 import errno
 import os
+import re
 import shutil
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -40,6 +41,11 @@ _ERRNO_ES = {
     # Linux y macOS, que montan de solo lectura los USB en NTFS (Windows da EACCES)
     errno.EROFS: "'{ruta}' está en una unidad de solo lectura: guarda en otra carpeta",
 }
+
+_DANADO = (
+    "'{ruta}' no se puede leer entero, casi siempre porque está dañado o incompleto: "
+    "expórtalo o descárgalo de nuevo"
+)
 
 _LARGA = (
     "la ruta de '{ruta}' es demasiado larga para Windows (260 caracteres al "
@@ -87,6 +93,56 @@ _ERRORES_ES = {
         "en el SIG o guarda en .gpkg.\n"
         "   Haz: reparar_geometrias(gdf) antes de guardar",
     ),
+    "UNIQUE constraint failed": (
+        ValueError,
+        "'{ruta}': la columna 'fid' (o 'FID') tiene valores repetidos y un .gpkg la usa como "
+        "identificador único de cada fila: cámbiale el nombre.\n"
+        "   Haz: renombrar_campos(gdf, {{'fid': 'ID'}})",
+    ),
+    "Error adding field": (
+        ValueError,
+        "'{ruta}' no admite el campo '{campo}': un .gpkg no distingue mayúsculas en "
+        "los nombres ('x' y 'X' chocan), reserva 'geom' y solo acepta 'fid' con "
+        "enteros sin huecos; cámbiale el nombre. En un .shp caben 255 campos.\n"
+        "   Haz: renombrar_campos(gdf, {{'{campo}': '{campo}_1'}})",
+    ),
+    "Geometry extent outside": (  # GeoJSON, que va siempre en grados
+        ValueError,
+        "'{ruta}': hay coordenadas fuera del rango de longitud y latitud: la capa "
+        "tiene mal asignado el CRS",
+    ),
+    "non-finite values": (
+        ValueError,
+        "'{ruta}': hay coordenadas infinitas o que no son un número: corrígelas en "
+        "el archivo de origen",
+    ),
+    "failed on DBF file": (ValueError, _DANADO),
+    "disk image is malformed": (ValueError, _DANADO),  # SQLite, en un .gpkg
+    # UnicodeDecodeError ES un ValueError: una interfaz lo mostraría en inglés
+    "codec can't decode": (
+        ValueError,
+        "'{ruta}' tiene texto que no está en la codificación que declara (en un .shp, "
+        "la de su .cpg), o está dañado: ábrelo en el SIG con la codificación correcta, "
+        "casi siempre windows-1252, y expórtalo de nuevo",
+    ),
+    "field type is not supported": (
+        ValueError,
+        "'{ruta}': un campo es de un tipo que el formato no guarda (una duración, "
+        "p. ej.): pásalo a texto o a número.\n"
+        "   Haz: cambiar_tipo(gdf, campo, 'texto')",
+    ),
+    "int too big to convert": (
+        ValueError,
+        "'{ruta}': un campo trae enteros de 19 cifras o más, que no caben en el "
+        "formato: pásalo a texto.\n"
+        "   Haz: cambiar_tipo(gdf, campo, 'texto')",
+    ),
+    "cannot contain duplicated column names": (
+        ValueError,
+        "'{ruta}': la capa tiene dos campos con el mismo nombre: cámbiale el nombre "
+        "a uno.\n"
+        "   Haz: gdf.columns = [...], con un nombre distinto para cada campo",
+    ),
 }
 
 
@@ -108,7 +164,9 @@ def _traducir_errores(ruta: Any, aparte: bool = False) -> Iterator[None]:
             raise FileNotFoundError(_LARGA.format(ruta=ruta)) from e
         for clave, (tipo, es) in _ERRORES_ES.items():
             if clave in texto:
-                raise tipo(es.format(ruta=ruta)) from e
+                campo = re.search(r"field '(.*)' to layer", texto)
+                nombre = campo[1] if campo else ""
+                raise tipo(es.format(ruta=ruta, campo=nombre)) from e
         # pyogrio pide la primera capa de un archivo que no tiene ninguna (KML vacío)
         if isinstance(e, IndexError) and "index 0 is out of" in texto and not aparte:
             raise ValueError(

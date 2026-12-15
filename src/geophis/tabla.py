@@ -53,8 +53,7 @@ def seleccionar_por_atributo(gdf: gpd.GeoDataFrame, consulta: str) -> gpd.GeoDat
     except Exception as e:
         atributos = [c for c in gdf.columns if c != gdf.geometry.name]
         raise ValueError(
-            f"no se pudo evaluar la consulta '{consulta}' "
-            f"({type(e).__name__}: {e}). Columnas disponibles: {atributos}. "
+            f"no se pudo evaluar la consulta '{consulta}'. Columnas disponibles: {atributos}. "
             "Un nombre con espacios o acentos va entre acentos graves, y el "
             "texto entre comillas simples: `CLASE DE USO` == 'agostadero'"
         ) from e
@@ -179,15 +178,27 @@ def estadisticas_de_resumen(
     if campos is None:
         spec: dict[str, list[str]] = {}
     elif isinstance(campos, dict):
+        if not all(isinstance(s, (str, list, tuple)) for s in campos.values()):
+            raise ValueError(
+                "`campos` debe dar un estadístico por campo, p. ej. {'SUP': 'sum'}"
+            )
         spec = {c: [s] if isinstance(s, str) else list(s) for c, s in campos.items()}
     else:
         cols = [campos] if isinstance(campos, str) else list(campos)
+        if not cols:
+            raise ValueError("`campos` está vacío: nombra al menos un campo, o quítalo")
         spec = {c: ["sum"] for c in cols}
         print(
             "Aviso estadisticas_de_resumen: `campos` sin estadístico; se asume 'sum' para "
             f"{cols}. Decláralo si querías otro: campos={{'{cols[0]}': 'mean'}}"
         )
 
+    if "n" in claves:
+        raise ValueError(
+            "no se puede agrupar por un campo 'n': la tabla de salida usa ese nombre "
+            "para el conteo.\n"
+            "   Haz: renombrar_campos(gdf, {'n': 'NUM'}) antes"
+        )
     geom = gdf.geometry.name if gdf.geometry is not None else None
     faltan = [c for c in claves + list(spec) if c not in gdf.columns]
     if faltan:
@@ -249,7 +260,7 @@ def unir_campo(
     exista en vez de un `merge` pelado. Un join que no casa devuelve la capa
     entera con columnas de nulos, o sea algo que sigue pareciendo una capa, y el
     error aparece cuatro pasos después como un mapa en blanco. La causa casi
-    siempre es de TIPO, no de datos: la clave leída de un CSV es texto y la del
+    siempre es de TIPO, no de datos: la clave `007` de un CSV es texto y la del
     shapefile entero, así que '007' nunca es igual a 7. El mensaje da los dos
     tipos y una muestra de cada lado, porque con eso la conversión se escribe
     sola y sin ella se audita el archivo equivocado.
@@ -290,15 +301,21 @@ def unir_campo(
     pisadas = sorted((set(gdf.columns) & set(tabla.columns)) - {izq, der})
 
     def _sin_coincidencias(motivo: str) -> ValueError:
+        haz = ""
+        if pd.api.types.is_numeric_dtype(gdf[izq]) and not pd.api.types.is_numeric_dtype(
+            tabla[der]
+        ):
+            textos = tabla[der].dropna().astype(str)
+            ceros = textos.str.match(r"0\d").any()
+            relleno = f".str.zfill({int(textos.str.len().max())})" if ceros else ""
+            haz = f"\n   Haz: gdf['{izq}'] = gdf['{izq}'].astype(str){relleno}"
+        elif pd.api.types.is_numeric_dtype(tabla[der]):
+            haz = f"\n   Haz: tabla['{der}'] = tabla['{der}'].astype(str)"
         return ValueError(
-            f"el join por '{izq}' = '{der}' no caso ninguna fila.\n"
+            f"la unión por '{izq}' = '{der}' no casó ninguna fila.\n"
             f"  capa   tipo {gdf[izq].dtype}, ejemplos {list(gdf[izq].head(3))}\n"
             f"  tabla  tipo {tabla[der].dtype}, ejemplos {list(tabla[der].head(3))}\n"
-            f"{motivo}\n"
-            "Si son los tipos, convierte antes de unir, y hazlo del lado que "
-            "conserva el dato: pasar texto a numero se come los ceros a la "
-            f"izquierda, asi que va al reves -> gdf['{izq}'] = "
-            f"gdf['{izq}'].astype(str).str.zfill(3)"
+            f"  {motivo}{haz}"
         )
 
     try:
@@ -318,7 +335,7 @@ def unir_campo(
         # CSV contra 7 del .shp. El texto de
         # pandas no se copia a proposito; queda en la excepcion encadenada.
         raise _sin_coincidencias(
-            "Los tipos son INCOMPATIBLES y pandas ni intento unir."
+            "Los tipos son INCOMPATIBLES: pasa a texto la clave numérica, porque al revés se pierden los ceros a la izquierda"
         ) from e
 
     casadas = int((salida["_union"] == "both").sum())
@@ -334,7 +351,7 @@ def unir_campo(
     if casadas == 0:
         raise _sin_coincidencias(
             "Las dos columnas existen y los tipos son compatibles, así que no "
-            "es de nombre ni de tipo: los valores son de otro universo."
+            "es de nombre ni de tipo: los valores no coinciden"
         )
     if repetidas:
         print(
@@ -580,8 +597,8 @@ def calcular_campo(
             valores = pd.DataFrame(gdf.drop(columns=gdf.geometry.name)).eval(expresion)
     except Exception as e:
         raise ValueError(
-            f"no se pudo calcular '{campo}' ({type(e).__name__}: {e}). "
-            f"Columnas disponibles: {_atributos(gdf)}. Un nombre con espacios o "
+            f"no se pudo calcular '{campo}': la expresión nombra una columna que no "
+            f"existe, mezcla texto con números o está mal escrita. Columnas disponibles: {_atributos(gdf)}. Un nombre con espacios o "
             "acentos va entre acentos graves: `CLASE DE USO`"
         ) from e
     if campo in gdf.columns:
@@ -837,7 +854,7 @@ def crear_capa(
     """
     if crs is None:
         raise ValueError(
-            "crear_capa necesita crs (p. ej. 32613). Una capa sin CRS no se "
+            "falta `crs` (p. ej. 32613). Una capa sin CRS no se "
             "puede recortar, medir ni reproyectar contra otra"
         )
     _exigir_destino(crs, "crs")

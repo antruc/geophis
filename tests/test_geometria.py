@@ -433,7 +433,7 @@ def test_repartir_por_cercania_sin_solape_no_toca_nada(gdf, cuadrado):
 def test_repartir_por_cercania_exige_una_entidad(gdf, cuadrado):
     a = gdf(cuadrado(0, 0, 100), cuadrado(300, 0, 100))
     b = gdf(cuadrado(50, 0, 100))
-    with pytest.raises(ValueError, match="una entidad por capa"):
+    with pytest.raises(ValueError, match="una sola entidad por capa"):
         geo.repartir_por_cercania(a, b)
 
 

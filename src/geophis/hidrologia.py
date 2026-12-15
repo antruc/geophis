@@ -453,6 +453,8 @@ def quemar_cauces(
     # falla algún día, voltear a True.
     ras = rasterizar(cauces, mde.shape, transform)
     salida = mde.copy()
+    if salida.dtype.kind in "iu":  # un MDE de INEGI viene entero
+        salida = salida.astype(float)
     salida[ras == 1] -= profundidad
     sin_salida = _pendiente_en_cauce(salida, (ras == 1) & ~np.isnan(salida))
     if sin_salida:
@@ -503,7 +505,7 @@ def quemar_cauces(
         print(
             f"Aviso quemar_cauces: 0 píxeles quemados con {len(cauces)} entidad(es) de cauce.\n"
             f"   cauces  x[{cx0:,.0f} {cx1:,.0f}]  y[{cy0:,.0f} {cy1:,.0f}]\n"
-            f"   raster  x[{rx0:,.0f} {rx1:,.0f}]  y[{ry0:,.0f} {ry1:,.0f}]\n"
+            f"   ráster  x[{rx0:,.0f} {rx1:,.0f}]  y[{ry0:,.0f} {ry1:,.0f}]\n"
             "   Haz: si no se rozan, es el CRS: `reproyectar` los cauces al del raster "
             "(`recortar` no reproyecta).\n   Si se solapan, la hidrología es de "
             "otro predio. El MDE vuelve intacto."
@@ -756,7 +758,7 @@ def delimitar_cuenca(
         dentro = rasterizar(p, acu.shape, tf_zona).astype(bool)
         if not dentro.any():
             raise ValueError(
-                "la zona de desagüe no toca ni una celda del raster: revisa el CRS "
+                "la zona de desagüe no toca ni una celda del ráster: revisa el CRS "
                 "o que sea del mismo predio"
             )
         # El agua sale por donde mas se ha acumulado. Es una MEDICION, no una
@@ -908,7 +910,7 @@ def microcuencas(
     mascara = rasterizar(p, acu.shape, tf).astype(bool)
     if not mascara.any():
         raise ValueError(
-            "la zona no toca ni una celda del raster: revisa el CRS o que sea "
+            "la zona no toca ni una celda del ráster: revisa el CRS o que sea "
             "del mismo predio"
         )
 
@@ -1069,7 +1071,7 @@ def altura_sobre_cauce(
     cauce = rasterizar(c, mde.shape, vista.affine) == 1  # la de quemar_cauces
     if not cauce.any():
         raise ValueError(
-            "ninguna celda de cauce cae en el raster: revisa el CRS o el predio"
+            "ninguna celda de cauce cae en el ráster: revisa el CRS o el predio"
         )
 
     sin_dato = np.isnan(mde)

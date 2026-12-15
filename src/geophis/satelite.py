@@ -254,7 +254,7 @@ def buscar_sentinel2(
     if not escenas:
         raise ValueError(
             f"Earth Search no tiene escenas de {COLECCION} para bbox {bbox}, fechas "
-            f"{fechas[0]} a {fechas[1]} y nubes_max={nubes_max}. Amplia las fechas "
+            f"{fechas[0]} a {fechas[1]} y nubes_max={nubes_max}. Amplía las fechas "
             f"o sube nubes_max."
         )
     if _mostrar():

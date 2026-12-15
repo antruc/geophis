@@ -16,7 +16,7 @@ import geophis as geo
 | [`cargar_puntos`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Puntos desde CSV/Excel a GeoDataFrame; `epsg` fija el CRS y es obligatorio |
 | [`convertir`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | `cargar`+`guardar` en una línea; lee tablas X/Y y aplica `transformar` entre ambos |
 | [`convertir_todo`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Todas las capas de un GPX, KML o GeoJSON mixto, en un archivo por tipo de geometría |
-| [`guardar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Formato por extensión. .csv/.xlsx escribe la tabla con X/Y si son puntos (de líneas o polígonos, solo atributos). .gpx/.kml/.kmz/.geojson reproyecta a EPSG:4326 automáticamente (GeoJSON: RFC 7946; para UTM usa .gpkg); `decimales=` en esos formatos (6 por defecto); en .gpx la geometría decide waypoint o track (no pases `gpx_como`); `anchos=` fija el ancho de campo en .shp |
+| [`guardar`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Formato por extensión. .csv/.xlsx escribe la tabla con X/Y (y Z) si son puntos (de líneas o polígonos, solo atributos). .gpx/.kml/.kmz/.geojson reproyecta a EPSG:4326 automáticamente (GeoJSON: RFC 7946; para UTM usa .gpkg); `decimales=` en esos formatos (6 por defecto); en .gpx la geometría decide waypoint o track (no pases `gpx_como`); `anchos=` fija el ancho de campo en .shp |
 | [`comprobar_nombres_shp`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict `{columna: motivo}` con las columnas que NO sobreviven a un `.shp`; vacío = todas pasan |
 | [`exportar_tabla`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Tabla de atributos sin geometría a `.csv`/`.xlsx`; en .xlsx con `hoja=`, encabezado fijo, anchos y fechas DD/MM/AAAA |
 | [`cargar_waypoints`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Waypoints GPX con tabla limpia (NAME, LAYER, ELEVATION, time ISO UTC, sym) |
@@ -26,7 +26,7 @@ import geophis as geo
 | [`detectar_cota`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Detecta el campo de cota y la equidistancia de una capa de curvas |
 | [`detectar_campo`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Columna cuyos valores contienen todo `vocabulario`, p. ej. `{'PERENNE','INTERMITENTE'}` |
 | [`listar_capas`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve lista de nombres de capa del archivo, sin cargar ninguna (lee el catálogo, no las entidades) |
-| [`leer_cabecera`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict con capas, campos, tipos, CRS y conteo sin cargar entidades; en CSV/.xlsx sugiere X/Y |
+| [`leer_cabecera`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict con capas, campos, tipos, CRS y conteo sin cargar entidades; en CSV/.xlsx sugiere X/Y, o None si no las reconoce |
 | [`describir`](../src/geophis/GEOPHIS.md#archivopy-es-de-capas) | Devuelve dict con `n`, `tipos`, `crs`, `epsg`, `unidades`, `extension`, `campos`, `nulos`, `vacias`, `invalidas` |
 
 ## [tabla.py: la tabla de atributos](../src/geophis/GEOPHIS.md#tablapy-la-tabla-de-atributos)

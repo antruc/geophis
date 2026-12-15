@@ -9,8 +9,10 @@ Entonces busca la causa en este orden y la relanza como `ValueError` en español
 1. Los argumentos: uno que falta o sobra, uno del tipo equivocado según la
    firma ("10" donde va un número, una tabla donde va una capa), un NaN, un
    arreglo vacío o que no es 2D, unos `rangos` mal formados.
-2. La clase del error: geometría inválida (GEOS), CRS que no existe, un campo
-   que la capa no tiene.
+2. La clase o el texto del error: geometría inválida (GEOS), CRS que no existe,
+   un campo que la capa no tiene, una opción que pandas o GEOS no conocen.
+3. Las capas: filas sin geometría, tipos mezclados, un campo de texto donde
+   van números.
 
 Si no encuentra la causa, el error sale tal cual: es un defecto de geophis y
 debe verse completo para corregirlo, no disfrazarse de error del usuario.
@@ -36,6 +38,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .proyeccion import _cosa
+
 _RAIZ = os.path.dirname(os.path.abspath(__file__))
 
 # Arreglos que pueden no ser 2D: operan celda a celda y no les importa la forma.
@@ -48,6 +52,62 @@ _SIN_REVISAR_TIPO = {"crs", "epsg", "destino", "crs_destino"}
 # NaN con sentido: `lambda_m` y `zigzag` NaN son "sin medir" (`separacion_media` sin
 # curvas) y las funciones lo remiden o lo ignoran.
 _NAN_VALE = {"lambda_m", "zigzag"}
+
+
+# Argumentos sin clase en la firma (`Any`, o un tipo de pysheds que solo se nombra):
+# qué atributo los delata y qué se esperaba.
+_SIN_CLASE = {
+    "objeto": ("geometry", "una capa (GeoDataFrame) o la ruta de un archivo"),
+    "capa": ("geometry", "una capa (GeoDataFrame) o la ruta de un archivo"),
+    "tabla": ("columns", "una tabla (DataFrame) o la ruta de un .csv o .xlsx"),
+    "grid": ("flowdir", "el `grid` que devuelve acondicionar_mde"),
+    "dem": ("viewfinder", "el MDE que devuelve acondicionar_mde"),
+}
+
+# Texto de pandas, GEOS o rasterio -> español. Solo los que no dicen los argumentos.
+_TEXTOS_ES = {
+    r"`predicate` must be one of": (
+        "`predicado` no es válido: usa 'intersects', 'within', 'contains', 'touches', "
+        "'crosses', 'overlaps', 'covers' o 'covered_by'"
+    ),
+    r"`how` was": "`como` no es válido: usa 'left', 'inner' o 'right'",
+    r"size must be an integer": "`min_pixeles` es demasiado grande",
+    r"object too deep|numpy boolean subtract|output from dtype.*to dtype.*bool": (
+        "un arreglo es del tipo equivocado: las distancias y cotas van en números y "
+        "`mascara` en True y False"
+    ),
+    r"truth value of|real number, not 'Point'": (
+        "un argumento recibió una tabla, una capa o un arreglo donde va un valor o una "
+        "lista: revisa el orden de los argumentos"
+    ),
+    r"connectivity must be": "`conectividad` debe ser 4 (lados) u 8 (también diagonales)",
+    r"should be a length-4": "`bbox` debe ser (xmin, ymin, xmax, ymax)",
+    r"cannot convert float infinity|must be finite|At least \d+ data points": (
+        "los valores no alcanzan para calcular: un parámetro en 0 o infinito, o muy "
+        "pocos datos válidos. Revisa la resolución, los intervalos y la capa"
+    ),
+    r"Viewfinder and array|broadcast input array|boolean index did not|"
+    r"Mask must have same shape|2-dimensional array-like|zero-size array": (
+        "los arreglos no tienen la misma forma (filas, columnas): deben salir del "
+        "mismo ráster"
+    ),
+    r"unhashable type": (
+        "un campo trae una lista en cada fila y no un valor suelto: elige otro campo, "
+        "o quítalo antes.\n   Haz: eliminar_campos(capa, campo)"
+    ),
+    r"used as indices must be|bitwise_and": "`mascara` debe ser un arreglo de True y False",
+    r"image dtype must be": "el ráster es de un tipo que no se puede procesar aquí: "
+    "conviértelo a int32.\n   Haz: arr.astype('int32')",
+    r"negative dimensions": "`forma` debe ser (filas, columnas), dos enteros positivos",
+    r"If using all scalar|DataFrame constructor not|Length of values|"
+    r"multiple columns to the single": (
+        "va un valor por entidad, en el mismo orden: una lista con tantos valores como "
+        "entidades tiene la capa"
+    ),
+    r"Non geometry data passed": (
+        "`geometrias` debe ser una lista de geometrías de shapely, p. ej. [Point(x, y)]"
+    ),
+}
 
 
 def _es_propia(e: BaseException) -> bool:
@@ -144,7 +204,10 @@ def _cumple(valor: Any, clase: Any) -> bool | None:
         args = typing.get_args(clase)
         if not isinstance(valor, (tuple, list)):
             return False
-        if args and args[-1] is not Ellipsis:
+        if args and args[-1] is Ellipsis:  # tuple[int, ...]
+            c = _clases(args[0])
+            return c is None or all(any(_cumple(v, x) for x in c) for v in valor)
+        if args:
             if len(valor) != len(args):
                 return False
             for v, a in zip(valor, args):
@@ -163,7 +226,12 @@ def _cumple(valor: Any, clase: Any) -> bool | None:
         args = typing.get_args(clase)
         if isinstance(valor, str) and args and args[0] is not str:
             return False
-        return isinstance(valor, Iterable)
+        if not isinstance(valor, Iterable):
+            return False
+        c = _clases(args[0]) if args else None
+        if c is None or not isinstance(valor, (list, tuple, np.ndarray)):
+            return True  # un generador ya se gastó: no se puede revisar
+        return all(any(_cumple(v, x) for x in c) for v in valor)
     if origen in (Callable, typing.Callable):
         return callable(valor)
     if origen in (dict, Mapping):
@@ -218,6 +286,9 @@ def _argumento_malo(
         p = firma.parameters[nombre]
         if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
             continue
+        motivo = _valor_malo(nombre, valor, p)
+        if motivo:
+            return motivo
         clases = None if nombre in _SIN_REVISAR_TIPO else _clases(p.annotation)
         if clases is None:
             continue
@@ -247,6 +318,86 @@ def _argumento_malo(
                 )
         if nombre == "rangos" and isinstance(valor, (list, tuple)) and not valor:
             return "`rangos` está vacío: va una lista de (etiqueta, desde, hasta)"
+    return None
+
+
+def _valor_malo(nombre: str, valor: Any, p: inspect.Parameter) -> str | None:
+    """Lo que la clase de la firma no dice: infinitos, enteros, textos en un arreglo."""
+    llego = f"llegó {type(valor).__name__}{_corto(valor)}"
+    if nombre in _SIN_REVISAR_TIPO and isinstance(
+        valor, (pd.DataFrame, pd.Series, np.ndarray)
+    ):
+        return f"`{nombre}` debe ser un código EPSG o el .crs de una capa; {llego}"
+    if nombre in _SIN_CLASE and _clases(p.annotation) is None:
+        atributo, esperado = _SIN_CLASE[nombre]
+        ruta = isinstance(valor, (str, PathLike)) and "la ruta" in esperado
+        if not ruta and (not hasattr(valor, atributo) or isinstance(valor, pd.Series)):
+            return f"`{nombre}` debe ser {esperado}; {llego}"
+    if nombre == "cortes" and valor is not None:
+        lista = valor if isinstance(valor, (list, tuple, np.ndarray)) else [None]
+        if not all(_cumple(v, float) for v in lista):
+            return f"`cortes` debe ser una lista de números; {llego}"
+    if nombre == "bbox" and valor is not None and not isinstance(valor, (list, tuple)):
+        return f"`bbox` debe ser (xmin, ymin, xmax, ymax); {llego}"
+    if nombre == "geometrias" and not isinstance(valor, Iterable):
+        return f"`geometrias` debe ser una lista de geometrías de shapely; {llego}"
+    if isinstance(valor, (float, np.floating)):
+        if math.isinf(valor):
+            return f"`{nombre}` es infinito: va un número finito"
+        clases = _clases(p.annotation) or []
+        if int in clases and float not in clases and valor % 1:
+            return f"`{nombre}` debe ser un número entero; {llego}"
+    if isinstance(valor, np.ndarray) and valor.dtype.kind in "USO":
+        return f"`{nombre}` debe ser un arreglo de números; llegó uno de texto u objetos"
+    return None
+
+
+def _por_capa(e: BaseException, args: tuple, kw: dict, firma: Any) -> str | None:
+    """La causa en los datos: lo último que se mira, porque una capa así a veces vale."""
+    try:
+        ligados = firma.bind(*args, **kw).arguments
+    except TypeError:
+        return None
+    capas = [
+        (n, v)
+        for n, v in ligados.items()
+        if isinstance(v, pd.DataFrame) and hasattr(v, "geom_type")
+    ]
+    texto = str(e)
+    for n, v in capas:
+        for parametro in ("campo", "campo_area"):
+            campo = ligados.get(parametro)
+            if campo is not None and campo == v.geometry.name:
+                return f"'{campo}' es la geometría, no un atributo: elige otro campo"
+        campo = ligados.get("campo")
+        if (
+            isinstance(campo, str)
+            and campo in v.columns
+            and not pd.api.types.is_numeric_dtype(v[campo])
+            and re.search(r"to float|float\(\) argument|with a sequence", texto)
+        ):
+            return (
+                f"el campo '{campo}' trae textos o listas donde van números.\n"
+                f"   Haz: cambiar_tipo({n}, '{campo}', 'decimal')"
+            )
+    for n, v in capas:
+        cosa, pl = _cosa(n)
+        nulas = int((v.geometry.isna() | v.geometry.is_empty).sum())
+        if nulas:
+            return (
+                f"{cosa} tiene{pl} {nulas} entidad(es) sin geometría.\n"
+                f"   Haz: limpiar_vacias({n}) antes"
+            )
+        tipos = sorted(set(v.geom_type))
+        if (
+            len({t.replace("Multi", "") for t in tipos}) > 1
+            or "GeometryCollection" in tipos
+        ):
+            return (
+                f"{cosa} mezcla{pl} tipos de geometría {tipos} y aquí va uno solo.\n"
+                f"   Haz: separar_multipartes({n}) y luego "
+                f"{n}[{n}.geom_type == 'Polygon'], o el tipo que necesites"
+            )
     return None
 
 
@@ -282,6 +433,9 @@ def _por_clase(e: BaseException, args: tuple, kw: dict) -> str | None:
                     c for c in v.columns if c != getattr(v, "_geometry_column_name", None)
                 ]
                 return f"la capa no tiene el campo '{campo}'; campos: {columnas}"
+    for patron, es in _TEXTOS_ES.items():
+        if re.search(patron, str(e)):
+            return es
     return None
 
 
@@ -306,8 +460,10 @@ def _publica(fn: Callable[..., Any]) -> Callable[..., Any]:
                 _guardar_original(e)
                 _prefijar(e, fn.__name__)
                 raise
-            motivo = _argumento_malo(fn.__name__, firma, args, kw) or _por_clase(
-                e, args, kw
+            motivo = (
+                _argumento_malo(fn.__name__, firma, args, kw)
+                or _por_clase(e, args, kw)
+                or _por_capa(e, args, kw, firma)
             )
             if motivo is None:
                 raise

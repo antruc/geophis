@@ -25,7 +25,8 @@ CAPAS = {
     "_salida": 0,  # el interruptor de reportes (`geo.MOSTRAR`). No importa nada.
     "_rutas": 0,  # comprobar rutas y traducir errores de GDAL. Lo usan archivo y raster.
     # la promesa de errores en español sobre toda la API; solo lo usa __init__.
-    "_errores": 0,
+    # Usa proyeccion para nombrar cada capa ("la zona", "las curvas de nivel").
+    "_errores": 1,
     "archivo": 1,  # E/S vectorial. Solo necesita proyeccion.
     "raster": 1,  # E/S raster, MDE, pendiente. Usa metrologia y proyeccion.
     "geometria": 2,  # vector. Usa raster (rasterizar / poligonizar).

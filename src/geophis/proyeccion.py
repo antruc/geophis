@@ -88,7 +88,7 @@ def _exigir_crs(gdf: gpd.GeoDataFrame, nombre: str = "capa") -> None:
     if not hasattr(gdf, "crs"):
         pista = f": ¿falta geo.cargar({gdf!r})?" if isinstance(gdf, str) else ""
         raise ValueError(
-            f"{nombre} debe ser una capa (GeoDataFrame); llegó {type(gdf).__name__}{pista}"
+            f"`{nombre}` debe ser una capa (GeoDataFrame); llegó {type(gdf).__name__}{pista}"
         )
     if gdf.crs is None:
         cosa, pl = _cosa(nombre)
@@ -131,10 +131,11 @@ def _exigir_proyectado(gdf: gpd.GeoDataFrame | None, nombre: str = "capa") -> No
     # un State Plane en pies pasa el filtro de arriba y daría ft2 con nombre de m2
     unidad = gdf.crs.axis_info[0]
     if unidad.unit_conversion_factor != 1.0:
+        cosa, pl = _cosa(nombre)
         raise ValueError(
-            f"{nombre} está en {unidad.unit_name} ({gdf.crs.name}): esta función "
-            "mide en METROS. Reproyecta a un CRS en metros (UTM): "
-            "`capa = reproyectar(capa, detectar_utm(capa))`."
+            f"{cosa} está{pl} en {unidad.unit_name} ({gdf.crs.name}) y aquí se mide en "
+            "METROS. Proyéctala antes a UTM.\n"
+            f"   Haz: {nombre} = reproyectar({nombre}, detectar_utm({nombre}))"
         )
 
 
