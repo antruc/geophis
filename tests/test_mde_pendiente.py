@@ -62,6 +62,7 @@ def test_pendiente_exacta_sobre_planos_analiticos(nombre, coef_x, coef_y, real_p
     z = coef_x * X + coef_y * Y
     pct = _interior(geo.calcular_pendiente(z, tf))
     grados = _interior(geo.calcular_pendiente(z, tf, unidad="grados"))
+    assert pct.dtype == np.float32
     assert np.nanmedian(pct) == pytest.approx(real_pct, abs=1e-6)
     assert np.nanmedian(grados) == pytest.approx(
         np.degrees(np.arctan(real_pct / 100)), abs=1e-6

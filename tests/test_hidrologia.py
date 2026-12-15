@@ -163,7 +163,9 @@ def _fdir_con_sumidero(grid, dem, fila, col):
     return Raster(d, fdir.viewfinder)
 
 
-def test_acumulacion_flujo_avisa_del_sumidero_interior(tmp_path, capsys):
+def test_acumulacion_flujo_avisa_del_sumidero_interior(tmp_path, capsys, monkeypatch):
+    # la fuga es un defecto, no una linea de reporte: sale aunque MOSTRAR sea False
+    monkeypatch.setattr(geo, "MOSTRAR", False)
     # El defecto medido en un predio real: el flujo muere DENTRO del raster y, sin
     # aviso, `red_drenaje`, `orden_cauces` y `delimitar_cuenca` corren encima.
     grid, dem = geo.acondicionar_mde(_a_disco(_rampa_al_este(), tmp_path))
@@ -209,14 +211,6 @@ def test_acumulacion_flujo_no_avisa_sin_sumidero_interior(tmp_path, capsys, monk
     grid, dem = geo.acondicionar_mde(_a_disco(_rampa_al_este(), tmp_path))
     geo.acumulacion_flujo(grid, dem)
     assert capsys.readouterr().out == ""
-
-
-def test_acumulacion_flujo_mostrar_false_no_calla_el_aviso(tmp_path, capsys):
-    # la fuga es un defecto, no una linea de reporte: `geo.MOSTRAR = False` no la apaga
-    grid, dem = geo.acondicionar_mde(_a_disco(_rampa_al_este(), tmp_path))
-    fdir = _fdir_con_sumidero(grid, dem, 6, 6)
-    _acumular_fdir(grid, fdir)
-    assert "INTERIOR" in capsys.readouterr().out
 
 
 def test_acumulacion_flujo_devuelve_numpy(tmp_path):

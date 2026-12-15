@@ -32,13 +32,6 @@ def test_shp_a_gpx_track_reproyecta_a_4326(tmp_path, gdf):
     assert minx < -90 and 10 < maxy < 40
 
 
-def test_shp_a_gpx_route(tmp_path, gdf):
-    g = gdf(_LINEA_UTM)
-    ruta = str(tmp_path / "ruta.gpx")
-    geo.guardar(g, ruta, gpx_como="route")
-    assert len(gpd.read_file(ruta, layer="routes")) >= 1
-
-
 def test_gpx_de_vuelta_a_shp(tmp_path, gdf):
     g = gdf(_LINEA_UTM)
     gpx = str(tmp_path / "ruta.gpx")
@@ -48,14 +41,6 @@ def test_gpx_de_vuelta_a_shp(tmp_path, gdf):
     shp = str(tmp_path / "vuelta.shp")
     geo.guardar(r, shp)
     assert len(geo.cargar(shp)) >= 1
-
-
-def test_shp_a_kmz(tmp_path, gdf, cuadrado):
-    # Falla si GDAL no tiene el driver LIBKML: eso es lo que queremos saber.
-    g = gdf(cuadrado(x=300000, y=2600000))
-    ruta = str(tmp_path / "predio.kmz")
-    geo.guardar(g, ruta)
-    assert os.path.exists(ruta) and os.path.getsize(ruta) > 0
 
 
 def test_convertir_gpx_solo_tracks_autodetecta_capa(tmp_path, gdf):

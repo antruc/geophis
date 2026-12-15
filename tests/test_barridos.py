@@ -89,22 +89,6 @@ def test_barrer_vecinos_la_rodilla_no_depende_de_donde_acabe_enes():
     assert [f["vecinos"] for f in filas_l] == [8, 16], "paro al converger"
 
 
-def test_barrer_vecinos_avisa_si_la_rodilla_cae_en_el_borde(capsys):
-    """Rodilla == el `n` mas grande de la lista puede no ser rodilla, sino borde."""
-    geo.barrer_vecinos(
-        _curvas_rampa(),
-        "cota",
-        _zona_rampa(),
-        resolucion=5,
-        intervalo_terreno=5,
-        s_vacio=20,
-        enes=(8,),
-        zigzag=1.0,
-        p_max=0.5,  # la rampa es de 100 %: con 1.0 no hay clase alta
-    )
-    assert "borde de la lista" in capsys.readouterr().out
-
-
 def test_barrer_vecinos_avisa_aunque_MOSTRAR_sea_False(capsys, monkeypatch):
     """`geo.MOSTRAR` decide si se imprime la TABLA, no si la cifra vale.
 

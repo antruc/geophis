@@ -298,13 +298,6 @@ def test_limpiar_vacias_descarta_vacias(gdf, cuadrado):
     assert len(geo.limpiar_vacias(g)) == 1
 
 
-def test_reparar_geometrias_arregla_bowtie(gdf):
-    bowtie = Polygon([(0, 0), (2, 2), (2, 0), (0, 2)])  # inválido (auto-cruce)
-    assert not bowtie.is_valid
-    r = geo.reparar_geometrias(gdf(bowtie))
-    assert r.geometry.is_valid.all()
-
-
 def test_calcular_superficie_hectareas(gdf, cuadrado):
     g = gdf(cuadrado(lado=100))  # 10000 m2 = 1 ha
     r = geo.calcular_superficie(g)

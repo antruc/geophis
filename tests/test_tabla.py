@@ -236,7 +236,7 @@ def test_describir_avisa_de_un_crs_geografico_y_no_solo_lo_imprime(capa, capsys)
     assert "Aviso" in salida and "GEOGRÁFICO" in salida
     # y con CRS metrico NO grita: una guarda que salta siempre no es guarda
     geo.describir(capa)
-    assert "GEOGRAFICO" not in capsys.readouterr().out
+    assert "GEOGRÁFICO" not in capsys.readouterr().out
 
 
 def test_describir_no_escupe_el_wkt_cuando_el_crs_no_tiene_codigo_epsg(capsys):

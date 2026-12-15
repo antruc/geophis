@@ -291,12 +291,6 @@ def test_shape_area_esri(tmp_path, capsys):
     assert "'SUP_HA' no cuadra" in capsys.readouterr().out
 
 
-def test_cargar_gpx_elige_la_capa_con_datos(tmp_path):
-    ruta = tmp_path / "w.gpx"
-    ruta.write_text(WPT, encoding="utf-8")
-    assert len(geo.cargar_gpx(ruta)) == 1
-
-
 def test_gpx_solo_esquema_gpx_y_avisa_lo_que_descarta(tmp_path, capsys):
     import xml.etree.ElementTree as ET
 

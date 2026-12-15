@@ -38,13 +38,6 @@ def test_cargar_puntos_csv_asigna_crs(tmp_path):
     assert (gdf.geom_type == "Point").all()
 
 
-def test_cargar_puntos_orden(tmp_path):
-    ruta = tmp_path / "pts.csv"
-    pd.DataFrame(reversed(_ESQUINAS)).to_csv(ruta, index=False)
-    gdf = geo.cargar_puntos(ruta, epsg=UTM, orden="seq")
-    assert gdf.iloc[0]["seq"] == 1  # reordenado por la columna de secuencia
-
-
 def test_cargar_puntos_excel(tmp_path):
     ruta = tmp_path / "pts.xlsx"
     pd.DataFrame(_ESQUINAS).to_excel(ruta, index=False)

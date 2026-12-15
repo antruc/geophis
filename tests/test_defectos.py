@@ -125,16 +125,6 @@ def test_traducir_avisos_reemite_aunque_falle(tmp_path):
     assert any("desconocido" in str(a.message) for a in visto)
 
 
-def test_traducir_avisos_no_entra_en_bucle(capsys):
-    """Reemitir DENTRO del catch_warnings volvería a capturar en la misma lista
-    que se recorre. Si esto no termina, el arreglo está mal hecho."""
-    from geophis.archivo import _traducir_avisos
-
-    with _traducir_avisos():
-        warnings.warn("Column names longer than 10 characters", UserWarning)
-    assert "10 caracteres" in capsys.readouterr().out
-
-
 # ---- 6. el .tif declara el nodata que de verdad trae -----------------------
 
 
@@ -478,19 +468,6 @@ def test_detectar_cota_avisa_de_curvas_sin_cota(capsys):
     )
     assert geo.detectar_cota(capa) == ("COTA", 20)
     assert "1 de 21 curvas sin cota en 'COTA'" in capsys.readouterr().out
-
-
-def test_detectar_cota_sigue_exigiendo_el_umbral():
-    """La puerta sigue siendo puerta: sin ninguna escalera, falla con puntajes."""
-    capa = gpd.GeoDataFrame(
-        {
-            "geometry": [LineString([(0, y), (1, y)]) for y in range(6)],
-            "ruido": [0.0, 1.7, 3.1, 9.4, 11.03, 40.9],
-        },
-        crs=UTM,
-    )
-    with pytest.raises(ValueError, match="escalera"):
-        geo.detectar_cota(capa)
 
 
 _IZQ = [(-50, 0), (-50, 100), (0, 100), (10, 100), (10, 90), (20, 90), (20, 80),

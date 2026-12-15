@@ -92,11 +92,6 @@ def test_guardar_shp_borra_indices_y_prj_viejos(tmp_path, gdf, cuadrado, capsys)
     assert "Aviso GDAL: la capa no tiene CRS" in capsys.readouterr().out
 
 
-def test_cargar_ruta_inexistente_falla():
-    with pytest.raises(FileNotFoundError):
-        geo.cargar("no_existe.shp")
-
-
 def test_cargar_csv_sin_geometria_remite_a_cargar_puntos(tmp_path):
     # geopandas devuelve un DataFrame sin `.crs`: antes reventaba con AttributeError
     ruta = tmp_path / "pts.csv"

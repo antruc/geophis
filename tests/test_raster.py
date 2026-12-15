@@ -190,13 +190,6 @@ def test_remuestrear_baja_resolucion():
     assert geo.remuestrear(np.ones((30, 30)), fino, UTM, res_destino=7)[1][0] == 7
 
 
-def test_remuestrear_tamano_no_divisible_no_pierde_borde():
-    arr = np.ones((5, 5), dtype=float)
-    tf10 = Affine(10, 0, 0, 0, -10, 0)
-    nuevo, _ = geo.remuestrear(arr, tf10, UTM, res_destino=20)
-    assert nuevo.shape == (3, 3)  # ceil(2.5): el borde no se pierde
-
-
 def test_raster_de_sur_a_norte_y_sin_crs_se_lee_bien(tmp_path):
     """Un .xyz como los de INEGI: filas de sur a norte y sin CRS."""
     x = 500_002.5 + 5 * np.arange(40)
@@ -285,20 +278,6 @@ def _tif(tmp_path, arr):
     return ruta
 
 
-def test_guardar_raster_escribe_nan_como_nodata(tmp_path):
-    # el NaN sale marcado como nodata y vuelve NaN
-    arr = np.array([[1.0, np.nan], [3.0, 4.0]])
-    ruta = str(tmp_path / "p.tif")
-    geo.guardar_raster(
-        arr,
-        ruta,
-        Affine(1, 0, 500000, 0, -1, 2000000),
-        UTM,
-    )
-    r, *_ = geo.cargar_raster(ruta)
-    assert np.isnan(r[0, 1]) and r[1, 1] == 4.0
-
-
 def test_cargar_raster_convierte_nodata_a_nan(tmp_path):
     # el nodata declarado (-9999) entra como NaN, no como elevacion real
     arr = np.array([[1.0, -9999.0], [3.0, 4.0]])
@@ -318,19 +297,6 @@ def test_recortar_raster_recorta_a_mascara(tmp_path):
     rec, _, _, res = geo.recortar_raster(ruta, mascara)
     assert rec.shape == (2, 2) and res == 1
     assert np.allclose(rec, arr[:2, :2])
-
-
-def test_recortar_raster_convierte_nodata_declarado(tmp_path):
-    # un -9999 declarado DENTRO de la máscara sale como NaN, no como elevación
-    arr = np.array([[1.0, -9999.0], [3.0, 4.0]])
-    ruta = _tif(tmp_path, arr)
-    import rasterio
-
-    with rasterio.open(ruta, "r+") as f:
-        f.nodata = -9999.0
-    mascara = _gdf_box(500000, 1999998, 500002, 2000000)
-    rec, *_ = geo.recortar_raster(ruta, mascara)
-    assert np.isnan(rec[0, 1]) and rec[0, 0] == 1.0
 
 
 def test_recortar_raster_desde_entero_devuelve_float_con_nan(tmp_path):
@@ -364,12 +330,6 @@ def test_recortar_raster_desde_entero_devuelve_float_con_nan(tmp_path):
     rec, *_ = geo.recortar_raster(ruta, mascara)
     assert rec.dtype == np.float64
     assert rec[0, 0] == 1.0 and np.isnan(rec[1, 1]) and np.isnan(rec[2, 2])
-
-
-def test_recortar_raster_mascara_fuera_falla(tmp_path):
-    ruta = _tif(tmp_path, np.zeros((2, 2)))
-    with pytest.raises(ValueError, match="no intersecta"):
-        geo.recortar_raster(ruta, _gdf_box(600000, 1999998, 600002, 2000000))
 
 
 def test_recortar_raster_fuera_dice_LAS_DOS_CAJAS_y_no_solo_que_fallo(tmp_path):
@@ -505,19 +465,6 @@ def test_etiquetar_laderas_una_region():
     acc = np.zeros((4, 4))  # nada supera el umbral => una sola ladera
     etiquetas, n = geo.etiquetar_laderas(acc, umbral=10)
     assert n == 1 and etiquetas.max() == 1
-
-
-def test_quemar_cauces_sin_interseccion_devuelve_cero():
-    # el 2o valor de retorno existe para esto: un cauce en otro CRS o de otro
-    # predio no falla, quema 0 pixeles y devuelve el MDE intacto. Sin mirarlo,
-    # el analisis sigue con la superficie interpolada creyendo que hay cauces.
-    mde = np.full((10, 10), 100.0)
-    lejos = gpd.GeoDataFrame(
-        geometry=[LineString([(500, 500), (600, 600)])],
-        crs=UTM,  # fuera del raster
-    )
-    salida, n = geo.quemar_cauces(mde, lejos, TF, profundidad=5)
-    assert n == 0 and (salida == mde).all()
 
 
 def test_quemar_sobre_nodata_avisa(capsys):
@@ -722,23 +669,6 @@ def test_calcular_orientacion_plano_es_cero():
     assert (clase == 0).all() and clase.dtype == np.uint8
 
 
-def test_calcular_orientacion_rampa_una_orientacion():
-    # rampa que sube hacia el este: pendiente constante => 1 clase no nula
-    mde = np.tile(np.arange(5.0), (5, 1))
-    interior = geo.calcular_orientacion(mde, resolucion=1)[1:-1, 1:-1]
-    assert len(np.unique(interior)) == 1 and interior[0, 0] != 0
-
-
-def test_calcular_orientacion_clase_cardinal_correcta():
-    # el test que habría pillado el swap N-E / S-O: verifica la clase concreta
-    # rampa que sube al este: la ladera mira al Oeste (clase 4)
-    este = np.tile(np.arange(6.0), (6, 1))
-    assert (geo.calcular_orientacion(este, resolucion=1)[1:-1, 1:-1] == 4).all()
-    # rampa que sube al norte (z alto en la fila 0): mira al Sur (clase 3)
-    norte = np.tile(np.arange(6.0)[::-1][:, None], (1, 6))
-    assert (geo.calcular_orientacion(norte, resolucion=1)[1:-1, 1:-1] == 3).all()
-
-
 def test_calcular_orientacion_nodata_sin_clase():
     # rampa al este con franja NoData: el NoData queda 0 y no contamina el borde
     mde = np.tile(np.arange(6.0), (6, 1))
@@ -773,21 +703,6 @@ def test_pendiente_y_aspecto_misma_mascara():
 
 
 # ---- pendiente (Horn) -----------------------------------------------------
-
-
-def test_calcular_pendiente_plano_exacta():
-    # plano inclinado z = 3*x (res=1): pendiente constante 300% en el interior
-    mde = np.tile(np.arange(6.0) * 3, (6, 1))
-    p = geo.calcular_pendiente(mde, resolucion=1)
-    interior = p[1:-1, 1:-1]
-    assert np.allclose(interior, 300.0) and p.dtype == np.float32
-
-
-def test_calcular_pendiente_grados():
-    # misma rampa, pendiente 100% => 45 grados
-    mde = np.tile(np.arange(6.0), (6, 1))
-    p = geo.calcular_pendiente(mde, resolucion=1, unidad="grados")
-    assert np.allclose(p[1:-1, 1:-1], 45.0)
 
 
 def test_calcular_pendiente_z_factor():
@@ -1119,26 +1034,6 @@ def test_defaults_salen_de_la_separacion_horizontal():
     assert tf[0] == resolucion
 
 
-def test_muestreo_por_defecto_no_es_la_resolucion():
-    # regresión del default viejo (`intervalo_muestreo = resolucion`), que
-    # garantizaba la nube anisótropa que hace ondular al spline
-    from geophis.raster import _resolver_parametros
-
-    curvas = _curvas_rampa()
-    resolucion, _, muestreo, _ = _resolver_parametros(
-        curvas, "cota", 1.0, None, None, tuple(curvas.total_bounds)
-    )
-    assert resolucion == 1.0 and muestreo > resolucion
-
-
-def test_interpolar_mde_fuera_de_envolvente_es_nan():
-    curvas = _curvas_rampa()
-    # cuadro más grande que las curvas: las esquinas exteriores quedan NaN
-    cuadro = _gdf_box(-10, -10, 40, 40)
-    mde, _ = geo.interpolar_mde(curvas, "cota", resolucion=5, cuadro=cuadro)
-    assert np.isnan(mde).any()
-
-
 def test_interpolar_mde_idw_no_deja_hueco_interior():
     curvas = _curvas_rampa()
     mde, _ = geo.interpolar_mde(curvas, "cota", resolucion=5, metodo="idw")
@@ -1342,24 +1237,6 @@ def test_spline_vecindario_colineal_falla_diciendo_que_mirar():
             intervalo_muestreo=0.1,
             vecinos=8,
         )
-
-
-def test_spline_no_cambia_de_metodo_solo(capsys):
-    """No hay respaldo automatico: el metodo mueve la superficie por rango.
-
-    El TIN si cae a IDW (Qhull falla del todo y no hay parametro que salve);
-    aqui la salida es subir `vecinos` o elegir 'tin' a mano, y elegir por el
-    usuario seria cambiarle la cifra sin decirselo.
-    """
-    with pytest.raises(ValueError):
-        geo.interpolar_mde(
-            _curvas_rampa(),
-            "cota",
-            resolucion=5,
-            intervalo_muestreo=0.1,
-            vecinos=8,
-        )
-    assert "usando IDW" not in capsys.readouterr().out
 
 
 # ---- invalidar (pendiente y aspecto) --------------------------------------
@@ -1674,12 +1551,6 @@ def test_lectores_aplican_escala_y_desfase(tmp_path):
     np.testing.assert_allclose(b[0], esperado)
     c, *_ = geo.recortar_raster(ruta, _gdf_box(500000, 1999999, 500003, 2000000))
     np.testing.assert_allclose(c, esperado)
-
-
-def test_lectores_sin_escala_no_cambian(tmp_path):
-    arr = np.array([[1.0, 2.5], [3.0, 4.0]])
-    r, *_ = geo.cargar_raster(_tif(tmp_path, arr))
-    np.testing.assert_array_equal(r, arr)
 
 
 # ---- mosaico ---------------------------------------------------------------

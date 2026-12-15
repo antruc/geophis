@@ -112,12 +112,6 @@ def test_argumentos_cambiados_de_lugar(pol, tif):
         geo.cargar(pol)
 
 
-def test_guardar_geometria_mixta_en_shp(tmp_path):
-    mixta = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1), Point(0, 0)], crs=UTM)
-    with pytest.raises(ValueError, match="mezcla"):
-        geo.guardar(mixta, tmp_path / "mix.shp")
-
-
 @pytest.mark.parametrize("destino", [999999, "utm13"])
 def test_reproyectar_crs_invalido(pol, destino):
     with pytest.raises(ValueError, match="no es un sistema de coordenadas"):

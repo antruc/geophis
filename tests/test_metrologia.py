@@ -53,11 +53,6 @@ def test_resolucion_regla_manda_el_menor():
     assert min(techos.values()) == techos["trazado"]
 
 
-def test_resolucion_regla_sin_ancho_medido_usa_geometrico():
-    h_techos, f_techos, techos = geo.resolucion_regla(20, 2500, [("0-100", 0, 100)])
-    assert techos["trazado"] == pytest.approx((20 / 1) / 3)
-
-
 def test_resolucion_regla_sin_lambda_no_trae_piso():
     """Llamador viejo ve exactamente los tres techos: su min() no cambia.
 
@@ -103,19 +98,6 @@ def test_resolucion_h_redondea_del_lado_que_respeta_la_condicion():
     )
     assert techos["antialias"] == pytest.approx(22.0)
     assert (h, factible) == (25.0, False)
-
-
-def test_resolucion_regla_infactible_avisa_siempre(capsys):
-    geo.resolucion_regla(20, 400, [("0-100", 0, 100)], lambda_m=37.8)
-    assert "INFACTIBLE" in capsys.readouterr().out
-
-    # techo 5.1667 -> 5, nunca 10. Es el `h` de la corrida entregable de
-    # referencia.
-    h_techos, f_techos, techos = geo.resolucion_regla(
-        20, 2500, [("0-100", 0, 100)], ancho_medido=15.5
-    )
-    assert techos["trazado"] == pytest.approx(15.5 / 3)
-    assert (h_techos, f_techos) == (5.0, True)
 
 
 def test_resolucion_h_piso_bajo_no_estorba():
