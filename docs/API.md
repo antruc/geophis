@@ -121,7 +121,7 @@ import geophis as geo
 | [`cargar_raster`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Devuelve `(array, transform, crs, resolucion_m)` |
 | [`cargar_bandas`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Devuelve la misma tupla de 4, con el array en 3D `(banda, y, x)` en el orden pedido |
 | [`guardar_raster`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Array 2D, 3D o lista de 2D → GeoTIFF float32 (float64 si hay valores sobre 2**24) con NoData NaN; `nombres=` por banda |
-| [`recortar_raster`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Devuelve `(array, transform, crs, resolucion_m)` |
+| [`recortar_raster`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Devuelve `(array, transform, crs, resolucion_m)`; `bandas=` elige bandas de un multibanda |
 | [`mosaico`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Junta varios rásters de una banda (rutas o URL de COG) leyendo solo el rectángulo del predio; el orden es la prioridad |
 | [`rellenar_nodata`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | NaN ← píxel válido más cercano |
 | [`mascara_relleno`](../src/geophis/GEOPHIS.md#rasterpy-trabajan-sobre-arrays-2d-numpy-transformcrs) | Booleana, celdas cuya ventana 3x3 contaminó `rellenar_nodata` (la zona rellenada es meseta plana al 0% sin marcar) |

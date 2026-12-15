@@ -149,6 +149,27 @@ def _crs_declarado(src: Any, crs: Any) -> Any:
     return dado
 
 
+def _exigir_bandas(src: Any, ruta: Any, bandas: tuple[int, ...]) -> None:
+    """Falla en español si `bandas` va vacío o pide una que el archivo no tiene."""
+    if not bandas:
+        raise ValueError("`bandas` no puede ir vacío")
+    malas = [b for b in bandas if not 1 <= b <= src.count]
+    if malas:
+        raise ValueError(
+            f"'{ruta}' tiene {src.count} banda(s); pediste {malas}. "
+            "Las bandas se numeran desde 1, como en rasterio y GDAL."
+        )
+
+
+def _avisar_banda_1(funcion: str, ruta: Any, src: Any, haz: str) -> None:
+    """Avisa si se leyó solo la banda 1 de un archivo que trae más."""
+    if src.count > 1:
+        print(
+            f"Aviso {funcion}: '{ruta}' tiene {src.count} bandas y se leyó solo la 1\n"
+            f"   Haz: {haz}"
+        )
+
+
 def cargar_raster(
     ruta: str | PathLike[str], crs: Any = None
 ) -> tuple[FloatArray, Affine, CRS, float]:
@@ -160,6 +181,9 @@ def cargar_raster(
     Devuelve (array 2D float, transform, crs, resolucion_m), siempre con el
     norte arriba aunque el archivo venga de sur a norte.
 
+    De un archivo con varias bandas lee la 1 y avisa: las demás, con
+    `cargar_bandas`.
+
     `crs` : CRS del archivo cuando éste no lo trae (un .xyz nunca). Se ASIGNA,
     no reproyecta; falla si el archivo trae otro.
     """
@@ -167,6 +191,9 @@ def cargar_raster(
         crs = _crs_declarado(src, crs)
         arr, tf = _norte_arriba(_a_valor(src.read(1).astype(float), src), src.transform)
         res = abs(src.transform[0])
+        _avisar_banda_1(
+            "cargar_raster", ruta, src, "cargar_bandas(ruta, bandas=(...)) para elegirlas"
+        )
     if _mostrar():
         print(
             f"cargar_raster: '{ruta}' {arr.shape[1]}x{arr.shape[0]} px | {_paso(res, crs)}"
@@ -195,15 +222,8 @@ def cargar_bandas(
     Aplica `scale`/`offset` de cada banda si el archivo los declara.
     """
     bandas = tuple(bandas)
-    if not bandas:
-        raise ValueError("`bandas` no puede ir vacío")
     with _abrir_raster(ruta) as src:
-        malas = [b for b in bandas if not 1 <= b <= src.count]
-        if malas:
-            raise ValueError(
-                f"'{ruta}' tiene {src.count} banda(s); pediste {malas}. "
-                "Las bandas se numeran desde 1, como en rasterio y GDAL."
-            )
+        _exigir_bandas(src, ruta, bandas)
         arr = _a_valor(src.read(list(bandas)).astype(float), src, bandas)
         arr, tf = _norte_arriba(arr, src.transform)
         crs = src.crs
@@ -294,6 +314,7 @@ def recortar_raster(
     mascara: gpd.GeoDataFrame,
     nodata: float = np.nan,
     crs: Any = None,
+    bandas: int | tuple[int, ...] | None = None,
 ) -> tuple[FloatArray, Affine, CRS, float]:
     """Recorta un raster al contorno de una capa vector.
 
@@ -303,6 +324,10 @@ def recortar_raster(
     (array, transform, crs, resolucion_m), con el norte arriba.
 
     `crs` : CRS del archivo cuando éste no lo trae, como en `cargar_raster`.
+
+    `bandas` : un número da el array 2D de esa banda; una tupla, uno 3D
+    `(banda, y, x)` en el orden pedido, como `cargar_bandas`. Se numeran desde 1.
+    Sin él lee la 1, y avisa si el archivo trae más.
 
     Cuando no se pisan, el error trae LOS DOS EXTENTS. No es decoración: como
     esta función YA alinea el CRS, un "no intersecta" solo puede significar que
@@ -320,12 +345,21 @@ def recortar_raster(
             )
         m = _a_crs(mascara, crs, "mascara")
         _no_vacia(m, "mascara")
+        indices = 1 if bandas is None else bandas
+        lista = (indices,) if isinstance(indices, int) else tuple(indices)
+        _exigir_bandas(src, ruta, lista)
         geoms = [g.__geo_interface__ for g in m.geometry]
         try:
             # filled=False: rasterio rellena en el dtype del ARCHIVO, y un NaN
             # no cabe en int16 (cualquier producto INEGI entero). Se castea a
             # float y se rellena aqui, donde el NaN si cabe.
-            recorte, tf = _mask(src, geoms, crop=True, filled=False)
+            recorte, tf = _mask(
+                src,
+                geoms,
+                crop=True,
+                filled=False,
+                indexes=indices if isinstance(indices, int) else list(lista),
+            )
         except ValueError as e:
             # rasterio lanza ValueError si las formas no pisan el raster
             rx0, ry0, rx1, ry1 = src.bounds
@@ -344,10 +378,14 @@ def recortar_raster(
         # NaN primero y `nodata` al final: la escala no debe tocar el relleno.
         # El nodata declarado del archivo (p. ej. -9999) también pasa a
         # `nodata`, igual que hace cargar_raster; si no, entraría como dato.
-        arr = _a_valor(recorte[0].astype(float).filled(np.nan), src)
+        arr = _a_valor(recorte.astype(float).filled(np.nan), src, lista)
         arr[np.isnan(arr)] = nodata
         arr, tf = _norte_arriba(arr, tf)
         res = abs(src.transform[0])
+        if bandas is None:
+            _avisar_banda_1(
+                "recortar_raster", ruta, src, "bandas=(...) para elegirlas, o bandas=1"
+            )
     return arr, tf, crs, res
 
 
@@ -381,7 +419,8 @@ def mosaico(
     valores CRUDOS y después no hay forma correcta de escalarlos.
 
     Donde el polígono queda sin dato (una tesela que falta) no es error: se
-    avisa con el %, con `geo.MOSTRAR` o sin él.
+    avisa con el %, con `geo.MOSTRAR` o sin él. De un archivo con varias bandas
+    junta la 1, y también avisa.
     """
     rutas = list(rutas)
     if not rutas:
@@ -446,9 +485,18 @@ def mosaico(
                 nodata=np.nan,
                 dtype="float64",
                 resampling=metodo,
+                indexes=[1],
             )
             # el nodata ya salió NaN en merge (cada fuente se lee enmascarada)
             arr = _a_valor(datos[0], origenes[0])
+            # un solo aviso, con la primera fuente que traiga varias
+            i = max(range(len(origenes)), key=lambda k: origenes[k].count > 1)
+            _avisar_banda_1(
+                "mosaico",
+                rutas[i],
+                origenes[i],
+                "recortar_raster(ruta, zona, bandas=(...)) por archivo",
+            )
         finally:
             for f in fuentes + origenes:
                 f.close()

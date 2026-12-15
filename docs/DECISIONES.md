@@ -158,6 +158,10 @@ Aligerar con `simplificar` es peor: trata cada línea por su cuenta. Con curvas 
 
 Los .xyz de INEGI vienen de sur a norte y sin CRS. `remuestrear` devolvía todo NaN sin avisar, y la orientación y el sombreado, que dan por hecho que la fila 0 es el norte, habrían cambiado norte por sur. Se voltea en los lectores (`cargar_raster`, `cargar_bandas`, `recortar_raster`, `mosaico`) y no en cada función, para que ninguna tenga que acordarse. El CRS se declara con `crs=`, como en `cargar`.
 
+### Leer una banda de varias se avisa
+
+`cargar_raster`, `recortar_raster` y `mosaico` leían la banda 1 de un archivo multibanda sin decirlo. Al pedir un NDVI recortado a un predio, la IA no encontró cómo recortar dos bandas y cargó la imagen entera. No se resolvió con una receta: `recortar_raster` recibe `bandas=` y las tres avisan si el archivo trae más bandas de las que se leyeron. Sin `bandas=` se sigue leyendo la 1, para no cambiar los scripts que ya existen; pasar `bandas=1` calla el aviso.
+
 ### La separación entre curvas se mide por G'(0)
 
 La separación media se calculaba como área entre longitud de curvas. El zigzag del trazo la sesga a la baja: 59.36 m contra **74.93 m** medidos por la derivada en cero de la escalera de buffers, un 26 % menos, y con el valor sesgado la clase de más de 100 % daba 7.16 ha en vez de 4.37. La separación así medida es una media armónica dominada por lo empinado, y subestima los llanos.

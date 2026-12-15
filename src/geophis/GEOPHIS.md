@@ -94,7 +94,7 @@ cauces = geo.recortar(geo.reproyectar(cauces, EPSG_UTM, "cauces"), predio)
 cauces = geo.calcular_longitud(cauces, campo="LONG_M")  # R2: los tramos ya estan cortados en el lindero
 ```
 
-En ráster, `recortar_raster(ruta, zona)` o `mosaico(rutas, zona)`, no `cargar_raster` del archivo entero. Una columna de longitud o área que ya venga en la capa es de la entidad ENTERA: no se suma, se recalcula.
+En ráster, `recortar_raster(ruta, zona)` (con `bandas=(3, 4)` si el archivo trae varias) o `mosaico(rutas, zona)`, no `cargar_raster` ni `cargar_bandas` del archivo entero. Una columna de longitud o área que ya venga en la capa es de la entidad ENTERA: no se suma, se recalcula.
 
 La ventana no siempre es el predio. Si el cálculo depende de lo que hay fuera, lleva margen (`crear_cuadro(predio, margen=...)`) y el recorte al predio va al final:
 
@@ -917,11 +917,11 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 
 ### raster.py: arrays 2D numpy + transform/crs
 
-- `cargar_raster(ruta, crs=None)` → `(array, transform, crs, resolucion_m)`, siempre con el norte arriba. `crs` ASIGNA el CRS si el archivo no lo trae (un .xyz de INEGI: está en sus metadatos); FALLA si trae otro. NoData entra como NaN; aplica `scale`/`offset` (sin él, un Sentinel-2 L2A da un NDVI sesgado).
-- `cargar_bandas(ruta, bandas=(1, 2, 3))` → la misma tupla con el array 3D `(banda, y, x)`, bandas numeradas desde 1. Sale en float (en uint8, `nir - rojo` hace underflow). Con una banda por archivo, usa `recortar_raster` por banda.
+- `cargar_raster(ruta, crs=None)` → `(array, transform, crs, resolucion_m)`, siempre con el norte arriba. `crs` ASIGNA el CRS si el archivo no lo trae (un .xyz de INEGI: está en sus metadatos); FALLA si trae otro. NoData entra como NaN; aplica `scale`/`offset` (sin él, un Sentinel-2 L2A da un NDVI sesgado). Lee la banda 1; AVISA si hay más.
+- `cargar_bandas(ruta, bandas=(1, 2, 3))` → la misma tupla con el array 3D `(banda, y, x)`, bandas numeradas desde 1. Sale en float (en uint8, `nir - rojo` hace underflow). Lee el ráster entero: para un predio, `recortar_raster(bandas=)`. Con una banda por archivo, usa `recortar_raster` por banda.
 - `guardar_raster(arr, ruta, transform, crs, nombres=None)`: GeoTIFF float32 con NoData NaN (float64 si algún valor supera 2**24, p. ej. una acumulación de flujo grande); 2D, 3D o lista de 2D (una banda cada uno). `nombres` en multibanda siempre: es lo único que viaja con el archivo. TRAMPA: no guardes el MDE acondicionado (R6).
-- `recortar_raster(ruta, mascara, nodata=nan, crs=None)` → la tupla de 4; `crs` como en `cargar_raster`, y sin CRS FALLA; también sobre la URL de un COG. Sale float aunque el archivo sea entero. El `crs` es de rasterio (sin `.name`: `pyproj.CRS(crs).name`). FALLA "no intersecta" cuando la escena no cubre la zona (no es de proyección), con los dos extents.
-- `mosaico(rutas, mascara, crs=None, metodo=nearest)` → la tupla de 4: junta rásters de una banda leyendo solo el rectángulo de `mascara`. En el solape gana la primera ruta. AVISA del % de la máscara sin dato. FALLA con escalas u offsets distintos entre fuentes.
+- `recortar_raster(ruta, mascara, nodata=nan, crs=None, bandas=None)` → la tupla de 4; `bandas=(3, 4)` da un array 3D en ese orden y `bandas=3`, uno 2D; sin él lee la 1 y AVISA si hay más; `crs` como en `cargar_raster`, y sin CRS FALLA; también sobre la URL de un COG. Sale float aunque el archivo sea entero. El `crs` es de rasterio (sin `.name`: `pyproj.CRS(crs).name`). FALLA "no intersecta" cuando la escena no cubre la zona (no es de proyección), con los dos extents.
+- `mosaico(rutas, mascara, crs=None, metodo=nearest)` → la tupla de 4: junta rásters de una banda leyendo solo el rectángulo de `mascara`. Si traen varias bandas junta la 1 y AVISA. En el solape gana la primera ruta. AVISA del % de la máscara sin dato. FALLA con escalas u offsets distintos entre fuentes.
 - `rellenar_nodata(arr)`: NaN ← píxel válido más cercano. Solo para hidrología (R6, R8).
 - `mascara_relleno(mde_original, iteraciones=1)`: celdas cuya ventana 3x3 tocó el relleno. Salida de emergencia para un .tif que ya venía relleno: `calcular_pendiente(..., invalidar=relleno)`.
 - `remuestrear(arr, transform, crs, res_destino, metodo=bilinear)` → `(array, transform)` en el mismo CRS.

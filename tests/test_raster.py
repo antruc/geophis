@@ -1738,6 +1738,78 @@ def test_mosaico_vacio_falla():
         geo.mosaico([], _gdf_box(0, 0, 1, 1))
 
 
+# ---- archivos con varias bandas --------------------------------------------
+
+
+def _tif_multibanda(tmp_path, nombre="multi.tif"):
+    """Cuatro bandas uint16 de 4x4; cada una con su escala y su desfase."""
+    import rasterio
+
+    crudo = np.arange(1, 65).reshape(4, 4, 4).astype("uint16")
+    crudo[:, 0, 1] = 0  # nodata dentro de la mascara
+    ruta = str(tmp_path / nombre)
+    with rasterio.open(
+        ruta,
+        "w",
+        driver="GTiff",
+        crs=UTM,
+        transform=Affine(1, 0, 500000, 0, -1, 2000000),
+        width=4,
+        height=4,
+        count=4,
+        dtype="uint16",
+        nodata=0,
+    ) as dst:
+        dst.write(crudo)
+        dst.scales = (1, 2, 3, 4)
+        dst.offsets = (0, 10, 20, 30)
+    fisico = crudo * np.array([1, 2, 3, 4.0])[:, None, None]
+    fisico += np.array([0, 10, 20, 30.0])[:, None, None]
+    fisico[crudo == 0] = np.nan
+    return ruta, fisico
+
+
+def test_recortar_raster_elige_bandas(tmp_path, capsys):
+    ruta, fisico = _tif_multibanda(tmp_path)
+    zona = _gdf_box(500000, 1999998, 500003, 2000000).to_crs(4326)  # otro CRS
+    r, tf, *_ = geo.recortar_raster(ruta, zona, bandas=(4, 3))
+    f, c = r.shape[1:]
+    dentro = ~np.isnan(r)
+    assert dentro.sum() >= 2 * 5  # 2x3 celdas menos el nodata
+    # cada banda con SU escala, en el orden pedido
+    np.testing.assert_allclose(r[dentro], fisico[[3, 2], :f, :c][dentro])
+    una, tf_una, *_ = geo.recortar_raster(ruta, zona, bandas=3)
+    np.testing.assert_array_equal(una, r[1])
+    assert tf_una == tf
+    assert "Aviso" not in capsys.readouterr().out  # las eligio
+
+
+@pytest.mark.parametrize("bandas", [(3, 9), 0, 9, ()])
+def test_recortar_raster_banda_inexistente_falla_en_espanol(tmp_path, bandas):
+    ruta, _ = _tif_multibanda(tmp_path)
+    with pytest.raises(ValueError, match="banda"):
+        geo.recortar_raster(
+            ruta, _gdf_box(500000, 1999998, 500003, 2000000), bandas=bandas
+        )
+
+
+def test_leer_solo_la_banda_1_de_varias_avisa(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(geo, "MOSTRAR", False)  # el aviso no depende del reporte
+    zona = _gdf_box(500000, 1999996, 500004, 2000000)
+    multi, fisico = _tif_multibanda(tmp_path)
+    simple = _tif(tmp_path, np.ones((4, 4)))
+    lectores = {
+        "cargar_raster": lambda r: geo.cargar_raster(r),
+        "recortar_raster": lambda r: geo.recortar_raster(r, zona),
+        "mosaico": lambda r: geo.mosaico([r], zona),
+    }
+    for nombre, leer in lectores.items():
+        np.testing.assert_allclose(leer(multi)[0], fisico[0])
+        assert f"Aviso {nombre}: '{multi}' tiene 4 bandas" in capsys.readouterr().out
+        leer(simple)
+        assert "bandas" not in capsys.readouterr().out
+
+
 # ---- guardar_raster multibanda ---------------------------------------------
 
 
