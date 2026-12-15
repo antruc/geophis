@@ -841,8 +841,8 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `union(gdf, otro)`: todo lo de las dos partido en sus cruces. No es `disolver` ni `fusionar`. Mueve la geometría.
 - `thiessen(puntos, zona)`: Voronoi recortado a `zona` con los atributos de su punto; parte `zona` exacta. FALLA con puntos duplicados o CRS geográfico.
 - `partir_por_linea(poligonos, lineas)`: una fila por pieza. AVISA de polígonos tocados que salieron enteros (línea que no atraviesa). Mueve la geometría.
-- `calcular_longitud(gdf, campo=None, unidad="m", decimales=2)`: columna de longitud (`"m"`, `"km"`), cualquier CRS; en polígonos es el perímetro. VER: R2.
-- `calcular_coordenadas(gdf, crs=None, formato="decimal", decimales=None)`: coordenadas de cada PUNTO en `crs` sin mover la geometría (`LAT`/`LON` o `X`/`Y`; `formato="gms"` en texto). FALLA si no son puntos: `entidad_a_punto` o `separar_multipartes` antes.
+- `calcular_longitud(gdf, campo=None, unidad="m", decimales=2)`: columna de longitud (`"m"`, `"km"`; sin `campo`, `longitud_<unidad>`), cualquier CRS; en polígonos es el perímetro. VER: R2.
+- `calcular_coordenadas(gdf, crs=None, formato="decimal", decimales=None)`: coordenadas de cada PUNTO en `crs` sin mover la geometría (`LAT`/`LON` o `X`/`Y`; `formato="gms"`: texto en `LAT_GMS` y `LON_GMS`). FALLA si no son puntos: `entidad_a_punto` o `separar_multipartes` antes.
 - `medir_geodesico(gdf)`: añade `SUP_GEO` (ha) y `LONG_GEO` (m) sobre el elipsoide; imprime la diferencia contra el cálculo plano.
 - `simplificar(gdf, tolerancia, conservar_topologia=True)`: con polígonos simplifica la cobertura (los vecinos siguen encajando); la tolerancia es por área, usa el tamaño de píxel. FALLA si la capa de polígonos no es una partición; las juntas en T de `poligonizar` las noda sola. TRAMPA: las líneas van cada una por su cuenta, y dos curvas de nivel vecinas pueden cruzarse. VER: M1.
 - `cerrar_microhuecos(gdf, distancia)`: cada rendija entre 2+ polígonos va al vecino de borde más largo. No conoce la zona: `recortar` otra vez después. Tras `poligonizar` no hace falta.

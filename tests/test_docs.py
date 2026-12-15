@@ -397,6 +397,28 @@ def test_el_indice_cubre_toda_la_api():
     assert not faltan, f"API.md: sin fila en el índice -> {', '.join(faltan)}"
 
 
+def test_los_enlaces_del_indice_llegan_a_su_funcion():
+    """Al acortar los títulos de GEOPHIS.md, 67 enlaces de API.md quedaron rotos.
+
+    GitHub no avisa: abre el archivo por arriba.
+    """
+    secciones: dict[str, str] = {}
+    ancla = ""
+    for linea in _ruta("geophis.md").read_text(encoding="utf-8").splitlines():
+        if linea.startswith("#"):
+            # el ancla de GitHub: minúsculas, sin signos y con guiones por espacios
+            titulo = linea.lstrip("#").strip().lower()
+            ancla = re.sub(r"[^\w\- ]", "", titulo).replace(" ", "-")
+        secciones[ancla] = secciones.get(ancla, "") + linea + "\n"
+    enlaces = re.findall(
+        r"^\| \[`(\w+)`\]\([^)#]*#([^)]*)\)",
+        INDICE.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    rotos = [f for f, a in enlaces if f"- `{f}(" not in secciones.get(a, "")]
+    assert enlaces and not rotos, f"API.md: enlaces que no llegan -> {rotos}"
+
+
 @pytest.mark.parametrize("doc", list(DOCS))
 def test_firmas_documentadas_cuadran(doc):
     """La firma escrita en el .md coincide con la real (nombres y defaults)."""
