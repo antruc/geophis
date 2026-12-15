@@ -4,9 +4,9 @@
 
 Wrapper en español sobre geopandas/shapely (vector), rasterio (raster) y pyproj (proyecciones), con scipy para el análisis espacial. Una función clara por operación SIG. Distancias en unidades del CRS (metros si es UTM).
 
-Este archivo basta para escribir un script correcto sin leer el código fuente: reglas, recetas y la API con la trampa de cada función. **Las mediciones que justifican cada regla y las alternativas descartadas están en `DECISIONES.md`.**
+Este archivo trae lo que hace falta para escribir un script: reglas, recetas y la API con la trampa de cada función. Lo que no diga se comprueba, no se supone (IA6). **Las mediciones que justifican cada regla y las alternativas descartadas están en `DECISIONES.md`.**
 
-Las reglas se citan como **R1** a **R9**, las recetas que parten de un MDE como **M1** y **M2**, las de pendiente desde curvas como **P1** a **P3** y los puntos de cómo responder de la IA como **IA1** a **IA5**.
+Las reglas se citan como **R1** a **R9**, las recetas que parten de un MDE como **M1** y **M2**, las de pendiente desde curvas como **P1** a **P3** y los puntos de cómo responder de la IA como **IA1** a **IA6**.
 
 ## Para la IA: cómo responder
 
@@ -23,6 +23,8 @@ Las reglas se citan como **R1** a **R9**, las recetas que parten de un MDE como 
 **IA4. La brevedad no se relaja después.** Ante un error o un cambio: el fragmento corregido y una línea de qué cambió, sin repetir el script entero ni disculparse. Un error se responde con dónde está, qué lo causa y el arreglo, en ese orden. Un `Aviso función:` pegado se busca en **Síntoma, causa, arreglo**: su línea `Haz:` es el resumen, el orden de los pasos y la causa están en la tabla.
 
 **IA5. La brevedad cede** cuando el usuario pide una explicación, un recorrido o una auditoría: eso se entrega completo.
+
+**IA6. Lo que este archivo no dice, no se supone.** Si no queda claro cómo se comporta una función en tu caso, compruébalo antes de usarla: `help(geo.funcion)`, que trae más detalle que este archivo, o una prueba con datos mínimos. Si no puedes ejecutar código, marca esa línea `SUPUESTO` y dilo en las tres líneas del final. Que no haya receta para un pedido no es un hueco: se arma con las reglas y la API.
 
 ## Vocabulario
 
@@ -131,37 +133,6 @@ La ventana no siempre es el predio. Si el cálculo depende de lo que hay fuera, 
 - El reporte y el error empiezan por `función:`; el aviso, por `Aviso función:` en la columna 0 (`grep ^Aviso` saca todos; los de GDAL, `Aviso GDAL:`). La pista de código va en su propia línea `   Haz: ...`.
 - `geo.NUCLEOS` (default: núcleos menos uno, prioridad baja) es cuántos procesos usan los barridos. Con una malla chica van solos en serie; `geo.NUCLEOS = 1` los fuerza en serie.
 - Variables en español y cortas (`gdf`, `capas`, `combinado`); constantes en mayúsculas. Antes de una corrida larga, `comprobar_nombres_shp(gdf)`: el `.shp` corta los nombres a 10 caracteres.
-
-```python
-"""Buffer jerarquico de caminos."""
-from pathlib import Path
-
-import geophis as geo
-
-ENTRADA_PREDIO = Path(r"C:\SIG\proyecto\datos\predio.shp")
-SALIDA_BUFFER = Path(r"C:\SIG\proyecto\salidas\CAMINOS_BUFFER.shp")
-NIVELES = [  # el orden es la prioridad; metros POR LADO desde el eje (5.0 = 10 m de ancho total)
-    ("PRIMARIO", Path(r"C:\SIG\proyecto\datos\camino_prim.shp"), 5.0),
-    ("SECUNDARIO", Path(r"C:\SIG\proyecto\datos\camino_sec.shp"), 3.0),
-    ("SACA", Path(r"C:\SIG\proyecto\datos\camino_saca.shp"), 1.75),
-]
-
-predio = geo.cargar(ENTRADA_PREDIO)
-EPSG_UTM = geo.detectar_utm(predio)  # el CRS que pida la entrega manda: si pide otro, declararlo aqui
-predio = geo.reproyectar(predio, EPSG_UTM, "predio")
-ventana = geo.crear_cuadro(predio, margen=max(dist for _, _, dist in NIVELES))  # R4: el buffer mas ancho
-capas = []
-for nombre, entrada, dist in NIVELES:
-    gdf = geo.reproyectar(geo.cargar(entrada, bbox=ventana), EPSG_UTM, nombre)
-    gdf = geo.recortar(gdf, ventana)  # ANTES de disolver
-    if len(gdf) == 0:
-        continue  # sin caminos de ese nivel: `cargar` ya lo aviso
-    gdf = geo.disolver(gdf, campo="camino", valor=nombre)
-    capas.append(geo.zona_de_influencia(gdf, dist))
-
-combinado = geo.recortar(geo.resolver_por_prioridad(capas), predio)
-geo.guardar(combinado, SALIDA_BUFFER)
-```
 
 **Desde dónde se mide una franja.** `zona_de_influencia` sobre una línea mide POR LADO y desde el trazo, que suele ser el eje. En caminos, el ancho total es el doble del número. En cauces la franja ribereña se mide desde la ORILLA: con 20 m desde el eje, un río de 30 m de ancho deja 5 m de tierra por lado. Si el cauce es ancho, parte de su polígono: `geo.borrar(geo.zona_de_influencia(rio, 20), rio)`. El ancho de la franja es `declarado`: lo dice el programa de manejo o la autoridad (IA2).
 
@@ -704,34 +675,11 @@ geo.guardar_raster(ndvi, SALIDAS / "NDVI.tif", tf, crs)
 print(geo.resumen_raster(ndvi, tf))
 ```
 
-**Figuras, solo si se piden.** El entregable es el `.tif` (o el `.shp`). Los PNG son de revisión, ninguna receta los exige y no van al entregable. Si se pide mirar la imagen o una lámina:
-
-```python
-# ── 4. FIGURAS DE REVISION (opcional; no son entregable) ───────────────
-geo.vista_previa((ndvi, geo.reproyectar(predio, crs)), SALIDAS / "NDVI.png", transform=tf)  # grises: revisar el scl a ojo
-p_rgb = geo.panel_rgb(bandas, tf, crs, "Color natural · " + geo.rotulo_escenas(informe), contorno=predio)
-p_ndvi = geo.panel_continuo(ndvi, tf, crs, "NDVI", paleta="vegetacion", unidad="NDVI", contorno=predio)
-geo.lamina([p_rgb, p_ndvi], SALIDAS / "LAMINA.png", titulo="Predio · NDVI", cita=CITA)
-```
+**Figuras, solo si se piden.** El entregable es el `.tif` (o el `.shp`). Los PNG son de revisión, ninguna receta los exige y no van al entregable. Si se pide mirar la imagen: `vista_previa`, o `lamina` con `panel_rgb` y `panel_continuo`.
 
 **El `informe`**, una fila por fecha revisada: `limpio_pct` es lo que decide (la nubosidad de la búsqueda es de la tesela entera, no del predio); `aporta_pct` suma el % con dato; con más de una fila `usada` la imagen mezcla fechas y eso se declara con `S2_ORIGEN.tif` (rellenar con otra fecha puede tapar un desmonte o una quema).
 
-**Antes y después de un evento.** La principal tiene que salir de la ventana del "antes"; si se estira `fechas` para tapar nubes, la fecha limpia de fuera pasa a ser la principal. El relleno de fuera va aparte, con `max_fechas` calculado y `MAX_DIAS` declarado:
-
-```python
-# ── CONFIG (además de la de Sentinel-2) ────────────────────────────────
-ANTES = ("2026-09-01", "2026-09-25")  # declarado: la ventana del evento
-FUERA = ("2026-08-15", "2026-08-31")  # declarado: de donde sale el relleno
-MAX_DIAS = 41  # declarado: lo mas lejos que el relleno puede estar de la principal; alcanza el inicio de FUERA
-
-antes = geo.buscar_sentinel2(predio, ANTES)
-fuera = geo.buscar_sentinel2(predio, FUERA)
-bandas, tf, crs, res, informe, origen = geo.imagen_sentinel2(
-    predio, escenas=antes, escenas_relleno=fuera,
-    max_fechas=len(antes) + len(fuera),  # el relleno entra DESPUES de todas las propias
-    max_dias=MAX_DIAS,
-)
-```
+**Antes y después de un evento.** La principal tiene que salir de la ventana del "antes"; si se estira `fechas` para tapar nubes, la fecha limpia de fuera pasa a ser la principal. Las dos ventanas se buscan por separado con `buscar_sentinel2`: la del evento va en `escenas` y la de fuera en `escenas_relleno`, con `max_fechas=len(escenas)+len(relleno)` (entra después de todas las propias) y `max_dias` declarado para alcanzar la fecha más lejana del relleno.
 
 ### Antes y después: el cambio de NDVI
 
@@ -744,17 +692,6 @@ b_d = dict(zip(b_d, geo.alinear_rasters((b_a["rojo"], tf, crs), *[(v, tf_d, crs)
 dndvi = geo.indice_vegetacion("ndvi", **b_d) - geo.indice_vegetacion("ndvi", **b_a)  # perdida en negativo
 geo.guardar_raster(dndvi, SALIDAS / "DNDVI.tif", tf, crs)  # el dato va en .tif
 print(geo.cita_sentinel2(inf_a, inf_d))  # va en el mapa final que se arma en el SIG
-```
-
-Solo si se pide la lámina de revisión (`lamina` falla si los paneles no comparten malla: por eso el alineado de arriba):
-
-```python
-contorno = geo.reproyectar(predio, crs)
-p_antes = geo.panel_rgb(b_a, tf, crs, "ANTES · " + geo.rotulo_escenas(inf_a), contorno=contorno)
-p_desp = geo.panel_rgb(b_d, tf, crs, "DESPUÉS · " + geo.rotulo_escenas(inf_d), contorno=contorno)
-p_cambio = geo.panel_continuo(dndvi, tf, crs, "Cambio de NDVI", paleta="divergente", unidad="dNDVI", contorno=contorno)
-geo.lamina([p_antes, p_desp, p_cambio], SALIDAS / "LAMINA.png",
-           titulo="Predio · antes y después del evento", cita=geo.cita_sentinel2(inf_a, inf_d))
 ```
 
 **Paleta de la lámina.** NDVI, NDMI o NBR → `"vegetacion"`; una diferencia → `"divergente"` (pérdida en café); pendiente, HAND o MDE → `"gris"`; clases → `panel_clases` con colores en orden de la variable. `estirado=` es un número tecleado (R1): solo si se pide una escala fija.
@@ -793,7 +730,7 @@ No convierte nubes de puntos (LAS/LAZ) en MDE: el trabajo empieza con el ráster
 
 ## API pública
 
-Plantilla de cada entrada: firma → qué devuelve. Qué hace. **TRAMPA** lo que muerde en silencio, **AVISA** lo que imprime siempre, **FALLA** cuándo levanta error, **VER** la regla o receta que la usa.
+Plantilla de cada entrada: firma → qué devuelve. Qué hace. **TRAMPA** lo que muerde en silencio, **AVISA** lo que imprime siempre, **FALLA** cuándo levanta error, **VER** la regla o receta que la usa. Un fallo o aviso que la consola ya explica con su arreglo puede no estar aquí.
 
 Todo FALLA sale en español y con la función delante: `ValueError` para datos y argumentos, `OSError` para archivos y `RuntimeError` para la red. El error original de pandas, shapely o pyproj queda en `e.original`. Un error en inglés es un defecto de geophis: repórtalo con la consola entera. Disco lleno, unidad de solo lectura, archivo abierto en otro programa y ruta demasiado larga para Windows (sin rutas largas activadas: 260 caracteres al leer, unos 250 al guardar) también salen en español.
 
@@ -816,35 +753,35 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 
 **Sobrescribir no pierde el anterior.** `guardar`, `exportar_tabla`, `guardar_raster`, `vista_previa` y `lamina` escriben en una carpeta temporal `~...` dentro de la carpeta destino; solo al terminar, el archivo nuevo y sus compañeros (.shx/.dbf/.prj del .shp, .dat/.map del .tab, .xsd/.gfs del .gml, .tif.aux.xml) reemplazan al juego anterior entero. Si el disco se llena o el archivo está abierto, el anterior queda como estaba. TRAMPA: un .gpkg o .kml que ya existe se copia primero para conservar sus otras capas, así que ahí el disco necesita espacio para los dos. FALLA si el .gpkg tiene su `-wal` o `-journal` al lado (abierto en QGIS o cerrado a medias): ciérralo, o ábrelo y ciérralo una vez. AVISA con la ruta si algo del anterior no pudo volver (queda en `~...-anterior`, junto al destino) o si la carpeta temporal no se pudo borrar.
 
-- `cargar(ruta, capa=None, bbox=None, crs=None)` → GeoDataFrame (formatos: tabla de arriba). `capa` elige en multicapa (`listar_capas`). `bbox` (capa, geometría o tupla, en cualquier CRS) lee SOLO las entidades que tocan esa ventana: no recorta, `recortar` sigue haciendo falta. Con cartografía estatal es memoria, no comodidad. `crs` ASIGNA el CRS cuando el archivo no lo trae (DXF nunca: `cargar("plano.dxf", crs=32613)`; la capa de CAD va en la columna `Layer`). Una carpeta que no es .gdb y no tiene .shp legibles FALLA: pasa el archivo de dentro. FALLA si no hay CRS y no se pasa, o si lo trae distinto. KML/KMZ: si todas las `description` traen la tabla HTML de ArcGIS, sus campos salen como columnas. VER: R4.
+- `cargar(ruta, capa=None, bbox=None, crs=None)` → GeoDataFrame (formatos: tabla de arriba). `capa` elige en multicapa (`listar_capas`). `bbox` (capa, geometría o tupla, en cualquier CRS) lee SOLO las entidades que tocan esa ventana: no recorta, `recortar` sigue haciendo falta. Con cartografía estatal es memoria, no comodidad. `crs` ASIGNA el CRS cuando el archivo no lo trae (DXF nunca: `cargar("plano.dxf", crs=32613)`; la capa de CAD va en la columna `Layer`). Una carpeta que no es .gdb y no tiene .shp legibles FALLA: pasa el archivo de dentro. KML/KMZ: si todas las `description` traen la tabla HTML de ArcGIS, sus campos salen como columnas. VER: R4.
 - `cargar_puntos(ruta, x="x", y="y", epsg=None, orden=None)` → puntos desde CSV/.xlsx. El CSV puede venir de Excel en español: `,` o `;` (con `;`, coma decimal), UTF-8 o cp1252. `epsg` fija el CRS (código EPSG, `"EPSG:32613"` o el `.crs` de otra capa); FALLA sin él, como `cargar`, con un EPSG que no existe, con `x == y` y con un .xlsx dañado. Una fila sin coordenada queda con geometría nula y AVISA. `orden` ordena filas antes de convertir a línea o polígono; en un empate respeta el orden del archivo, y FALLA si esa columna mezcla números y texto, igual que `ordenar_filas`.
 - `convertir(entrada, salida, capa=None, gpx_como=None, x=None, y=None, crs=None, transformar=None)`: `cargar` + `guardar` en una línea. Con `x`/`y` lee la tabla con `cargar_puntos` (`crs` obligatorio, el de esas columnas); un .gpx va por `cargar_gpx` (autodetecta la capa con datos); el resto por `cargar` con `capa` y `crs`. `transformar(gdf) -> gdf` va entre cargar y guardar: `convertir("p.csv", "l.shp", x="X", y="Y", crs=32613, transformar=geo.puntos_a_linea)`.
-- `guardar(gdf, ruta, gpx_como=None, anchos=None, decimales=None, z=None)`: formato por extensión; `z` (solo .dxf) es la columna numérica que va a la elevación de cada entidad y, si no hay columna `Layer`, también a su capa de CAD (`cota_2350`): FALLA con otro formato o con valores vacíos; .csv/.xlsx escribe la tabla con `exportar_tabla` y, si son puntos, sus coordenadas (un multipunto, una fila por punto); de líneas o polígonos solo los atributos, con AVISO; .gpx/.kml/.kmz/.geojson reproyectan a EPSG:4326 (GeoJSON según RFC 7946, sin `crs`: para UTM usa .gpkg). KML/KMZ FALLAN si hay geometrías inválidas (`reparar_geometrias` antes). En .shp los nombres que ArcGIS no admite pasan a letras, dígitos y `_`, y AVISA del texto de más de 254 bytes (el .dbf lo corta). **A GPX no elijas el tipo: lo decide la geometría.** Puntos → waypoints, líneas → track, polígonos → contorno como track. Las entidades sin coordenada se descartan con AVISO; si no queda ninguna, FALLA. Solo viajan los campos del esquema GPX 1.1 (name, cmt, desc, src, sym, type, ele, time; en tracks y rutas, number en vez de sym/ele/time), sin importar mayúsculas; el resto se descarta con AVISO: si importan, guarda en .gpkg o .kml. AVISA si se pasan los límites de importación de Garmin (10 000 puntos por track, 200 por ruta, 500 waypoints). No pases `gpx_como`; solo `gpx_como="route"` y solo si se piden rutas (AVISA si la capa no tiene líneas). `anchos` (solo .shp, manda sobre lo automático) fija el ancho del campo en el .dbf: `{"CLASE": 50}`, `{"SUP": (12, 4)}`. `decimales` (solo .gpx/.kml/.kmz): decimales de grado, 6 por defecto (~10 cm); FALLA con otro formato. AVISA si una columna de área o longitud ya no cuadra con la geometría (R2; también `Shape_Area`, `SUP_HA`, `Shape_Leng` de ESRI, y en 4326 contra el elipsoide). FALLA si un valor no cabe en `anchos` (el texto cuenta BYTES: una letra acentuada ocupa 2).
+- `guardar(gdf, ruta, gpx_como=None, anchos=None, decimales=None, z=None)`: formato por extensión; `z` (solo .dxf) es la columna numérica que va a la elevación de cada entidad y, si no hay columna `Layer`, también a su capa de CAD (`cota_2350`): FALLA con otro formato o con valores vacíos; .csv/.xlsx escribe la tabla con `exportar_tabla` y, si son puntos, sus coordenadas (un multipunto, una fila por punto); de líneas o polígonos solo los atributos, con AVISO; .gpx/.kml/.kmz/.geojson reproyectan a EPSG:4326 (GeoJSON según RFC 7946, sin `crs`: para UTM usa .gpkg). En .shp los nombres largos o con caracteres raros se cambian, y AVISA del texto de más de 254 bytes, que sale cortado. En GPX las entidades sin coordenada se descartan con AVISO. **A GPX no elijas el tipo: lo decide la geometría.** Puntos → waypoints, líneas → track, polígonos → contorno como track. Solo viajan los campos del esquema GPX 1.1 (name, cmt, desc, src, sym, type, ele, time): si importan otros, .gpkg o .kml. `gpx_como="route"` solo si se piden rutas. `anchos` (solo .shp, manda sobre lo automático) fija el ancho del campo en el .dbf: `{"CLASE": 50}`, `{"SUP": (12, 4)}`. `decimales` (solo .gpx/.kml/.kmz): decimales de grado, 6 por defecto (~10 cm).
 - `comprobar_nombres_shp(gdf)` → dict `{columna: motivo}` de las que no sobreviven a un .shp (corte a 10 caracteres, colisión o caracteres que ArcGIS no admite); vacío = pasan. Aviso anticipado, no renombra: elige tú un nombre corto con sentido.
-- `exportar_tabla(gdf, ruta, hoja="Hoja1")`: tabla sin geometría a .csv (UTF-8 con BOM) o .xlsx; para que los puntos lleven X/Y, `guardar`. En .xlsx: pestaña `hoja`, encabezado fijo, ancho por contenido, fechas DD/MM/AAAA. AVISA de área obsoleta como `guardar`.
+- `exportar_tabla(gdf, ruta, hoja="Hoja1")`: tabla sin geometría a .csv (UTF-8 con BOM) o .xlsx; acepta también un DataFrame (el de `estadisticas_de_resumen`); para que los puntos lleven X/Y, `guardar`. En .xlsx: pestaña `hoja`, encabezado fijo, ancho por contenido, fechas DD/MM/AAAA.
 - `cargar_waypoints(ruta)`: waypoints GPX con tabla limpia (NAME, LAYER, ELEVATION, time ISO UTC, sym).
 - `cargar_gpx(ruta, capa=None)`: GPX con tabla limpia; sin `capa`, la primera con datos (waypoints > routes > tracks). Lo usa `convertir`.
 - `cargar_tracks(ruta, utc_offset=-6)`: tracks GPX, una línea por `<trkseg>` (START_TIME y END_TIME en hora local).
-- `detectar_utm(gdf)` → EPSG del huso UTM (WGS84) del centroide. FALLA si la capa cruza dos husos o cae fuera de UTM (más allá de 84° N o de 80° S).
+- `detectar_utm(gdf)` → EPSG del huso UTM (WGS84) del centroide.
 - `detectar_cota(curvas, regularidad_min=0.9)` → `(campo, equidistancia)`: la columna cuyos valores caen en escalera, con el paso más grueso que pasa `regularidad_min`. La columna tiene que traer cota en al menos esa fracción de las curvas. AVISA siempre de cotas fuera de escalera o con salto de más de 2 pasos (una curva mal capturada hace un pico falso) y de curvas sin cota. VER: R4.
 - `detectar_campo(gdf, vocabulario)`: la columna cuyos valores contienen todo `vocabulario` (`{'PERENNE','INTERMITENTE'}`). VER: R4.
-- `listar_capas(ruta)` → nombres de capa sin cargar ninguna, con su tipo de geometría (un GPX lista siempre cinco).
-- `leer_cabecera(ruta, capa=None)` → dict `capas`, `capa`, `campos` (en KML/KMZ los mismos que da `cargar`), `tipos` (familias sin Multi; None si vacía o si la capa es una tabla sin geometría), `crs` (corto), `epsg`, `n`, `extension` (`(xmin, ymin, xmax, ymax)`; sin CRS, |x| <= 180 y |y| <= 90 es "en grados"), SIN cargar entidades. GPX: la capa con datos. CSV/.xlsx: muestra de 200 filas con el lector de `cargar_puntos`, más `xy` (columnas sugeridas por nombre), `columnas_lon` y `columnas_lat` (rango en la muestra). FALLA en español con archivo dañado.
-- `describir(objeto, capa=None)` → dict `n`, `tipos`, `crs`, `epsg`, `unidades`, `extension`, `campos`, `nulos`, `vacias`, `invalidas`. Capa o ruta. Lo primero con cartografía de fuera. AVISA si el CRS es geográfico. Vacías se borran (`limpiar_vacias`), inválidas se reparan (`reparar_geometrias`).
+- `listar_capas(ruta)` → lista de nombres, sin cargar ninguna capa; el tipo de geometría solo se imprime (un GPX lista siempre cinco).
+- `leer_cabecera(ruta, capa=None)` → dict `capas`, `capa`, `campos` (en KML/KMZ los mismos que da `cargar`), `tipos` (familias sin Multi; None si vacía o si la capa es una tabla sin geometría), `crs` (corto), `epsg`, `n`, `extension` (`(xmin, ymin, xmax, ymax)`; sin CRS, |x| <= 180 y |y| <= 90 es "en grados"), SIN cargar entidades. GPX: la capa con datos. CSV/.xlsx: muestra de 200 filas con el lector de `cargar_puntos`, más `xy` (columnas sugeridas por nombre), `columnas_lon` y `columnas_lat` (rango en la muestra).
+- `describir(objeto, capa=None)` → dict `n`, `tipos`, `crs`, `epsg`, `unidades`, `extension`, `campos`, `nulos`, `vacias`, `invalidas`. Capa o ruta. Lo primero con cartografía de fuera. Vacías se borran (`limpiar_vacias`), inválidas se reparan (`reparar_geometrias`).
 
 ### tabla.py: la tabla de atributos
 
 - `seleccionar_por_atributo(gdf, consulta)`: sintaxis de `DataFrame.query` (`"CLASE == 'A' and SUP > 5"`; nombres con espacios entre acentos graves). Devuelve una vista. AVISA si sale vacía.
 - `seleccionar_por_ubicacion(gdf, otro, predicado="intersects", distancia=0)`: cada entidad de `gdf` una vez, sin columnas nuevas. Se lee `gdf <predicado> otro`. `distancia` > 0 dilata `otro`. TRAMPA: no es `union_espacial`, que duplica filas si dos entidades la tocan.
-- `estadisticas_de_resumen(gdf, por=None, campos=None)` → DataFrame, una fila por grupo con `n` y `columna_estadistico`. `campos={col: estadistico}` o lista; un nombre suelto asume `'sum'` y lo dice. Nulos como grupo propio. FALLA si una columna de área o longitud no cuadra con la geometría.
-- `unir_campo(gdf, tabla, clave, como="left")`: join NO espacial con DataFrame o ruta .csv/.xlsx (el CSV se lee como en `cargar_puntos`). `clave`: nombre o `(columna_capa, columna_tabla)`; la salida lleva una sola clave, la de la capa. AVISA de claves repetidas (multiplican filas). FALLA si no casa ninguna clave, con los dos tipos: casi siempre es TIPO (`'007'` contra `7`); convierte del lado que conserva el dato (entero a texto).
+- `estadisticas_de_resumen(gdf, por=None, campos=None)` → DataFrame, una fila por grupo: las columnas de `por`, `n` y `columna_estadistico`. `campos={col: estadistico}` o lista; un nombre suelto asume `'sum'` y lo dice. Nulos como grupo propio.
+- `unir_campo(gdf, tabla, clave, como="left")`: join NO espacial con DataFrame o ruta .csv/.xlsx (el CSV se lee como en `cargar_puntos`). `clave`: nombre o `(columna_capa, columna_tabla)`; la salida lleva una sola clave, la de la capa. AVISA de claves repetidas en la tabla: multiplican filas e inflan los totales.
 - `atributos_a_mayusculas(gdf)`: copia con nombres de campo y valores de texto en mayúsculas. Va al final, después de `SUP`. TRAMPA: la geometría se reconoce por `gdf.geometry.name`. FALLA si dos nombres chocan (`sup` y `SUP`).
 - `atributos_a_minusculas(gdf)`: gemela en minúsculas, mismas reglas.
 
 **Editar campos.** Todas devuelven copia, no tocan la geometría y FALLAN si un nombre de campo no existe (pandas callaría).
 
 - `listar_campos(capa)` → DataFrame `campo`, `tipo`, `nulos`, `ejemplo`; con la ruta de un .shp, también `tipo_dbf`, `ancho` y `decimales` escritos.
-- `agregar_campo(gdf, campo, valor=None, tipo=None)`: `valor` uno solo o una lista por POSICIÓN; `tipo` `'texto'`/`'entero'`/`'decimal'`/`'fecha'`. FALLA si el campo existe (sobrescribir es `calcular_campo`).
+- `agregar_campo(gdf, campo, valor=None, tipo=None)`: `valor` uno solo o una lista por POSICIÓN; `tipo` `'texto'`/`'entero'`/`'decimal'`/`'fecha'`.
 - `calcular_campo(gdf, campo, expresion)`: texto de `DataFrame.eval` o función por fila. Crea o sobrescribe; AVISA si sobrescribe.
 - `renombrar_campos(gdf, nombres)`: `{"viejo": "NUEVO"}`. FALLA si un nuevo choca con otro campo.
 - `eliminar_campos(gdf, campos)`.
@@ -853,36 +790,36 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `cambiar_tipo(gdf, campo, tipo, forzar=False)`: FALLA si un valor no convierte (lo muestra); `forzar=True` lo deja nulo y AVISA. A entero no trunca.
 - `reemplazar_valores(gdf, campo, reemplazos)`: `{viejo: nuevo}`; lo no listado queda igual. FALLA si ninguna clave aparece (casi siempre `1` contra `'1'`).
 - `calcular_fecha_hora(gdf, campo="time", utc_offset=-6)`: añade `FECHA` (fecha) y `HORA_LOCAL` (texto HH:MM:SS) desde un tiempo UTC del GPS. **TRAMPA** leído sin convertir, un punto de la tarde sale con fecha del día siguiente. FALLA si un valor no se lee como fecha.
-- `ordenar_filas(gdf, por, descendente=False)`: nulos al final, índice renumerado. Estable: en un empate conserva el orden que traían las filas (el de los vértices antes de `puntos_a_linea`). FALLA si un campo mezcla números y texto (`cambiar_tipo(gdf, campo, "texto")`).
+- `ordenar_filas(gdf, por, descendente=False)`: nulos al final, índice renumerado. Estable: en un empate conserva el orden que traían las filas (el de los vértices antes de `puntos_a_linea`).
 - `crear_capa(geometrias, crs, atributos=None, tipos=None)`: capa desde cero; `crs` obligatorio; `tipos` necesario en una capa vacía.
 
 ### proyeccion.py: CRS
 
-- `reproyectar(gdf, destino, nombre="capa")`: deja la capa en ese CRS; si ya está, devuelve la MISMA capa (no copia). `destino`: EPSG, cadena u objeto CRS (nunca `to_epsg()`, R3). AVISA cuando el cambio de datum pasa de 1 m o falta la rejilla (NAD27 → UTM 13N: 12 m sin que `to_crs` diga nada). FALLA si la capa no trae CRS. VER: R3.
+- `reproyectar(gdf, destino, nombre="capa")`: deja la capa en ese CRS; si ya está, devuelve la MISMA capa (no copia). `destino`: EPSG, cadena u objeto CRS (nunca `to_epsg()`, R3). AVISA cuando el cambio de datum mueve las coordenadas más de 1 m o falta la rejilla (NAD27 → UTM 13N: 12 m). VER: R3.
 
 ### geometria.py: vector
 
 - `recortar(gdf, mascara)`: clip por capa o geometría; reproyecta `mascara` (R3). Conserva solo el tipo de geometría de entrada.
-- `disolver(gdf, campo=None, valor=None)`: todo en una geometría, opcional `campo=valor`. Pierde los demás atributos (`disolver_por_grupo` los conserva). FALLA si la unión sale vacía.
+- `disolver(gdf, campo=None, valor=None)`: todo en una geometría, opcional `campo=valor`. Pierde los demás atributos (`disolver_por_grupo` los conserva).
 - `disolver_por_grupo(gdf, campo)`: una geometría por valor de `campo` (p. ej. `gridcode`); las filas con `campo` nulo forman su propio grupo. VER: R5.
 - `separar_multipartes(gdf)`: una fila por pieza, atributos copiados. La inversa de `disolver_por_grupo`. No recalcula áreas. VER: R5.
-- `zona_de_influencia(gdf, distancia)`: buffer en unidades del CRS; copia. TRAMPA: sobre una línea mide POR LADO y desde el eje, no desde la orilla del cauce ni como ancho total. FALLA con CRS geográfico salvo con distancia 0.
+- `zona_de_influencia(gdf, distancia)`: buffer en unidades del CRS; copia. TRAMPA: sobre una línea mide POR LADO y desde el eje, no desde la orilla del cauce ni como ancho total.
 - `borrar(gdf, otro)`: resta lo que pise `otro` (gana `otro`); alinea CRS. Mueve la geometría (R2).
 - `resolver_por_prioridad(capas)`: lista de mayor a menor prioridad → una capa sin encimados; cada una se recorta contra la unión de TODAS las anteriores. Mueve la geometría (R2).
 - `repartir_por_cercania(gdf_a, gdf_b, resolucion=1.0, nombres=("A","B"))` → `(gdf_a, gdf_b, conflicto)`: dos capas sin jerarquía; cada pedazo del solape va al núcleo más cercano (empate → A). Una entidad por capa (`disolver` antes). FALLA si la malla pasa de 20 M píxeles: el tope mide el rectángulo envolvente, sube `resolucion` a 2 o 5.
-- `fusionar(capas)`: concatena (CRS de la primera). FALLA si alguna viene en otro CRS (R3).
+- `fusionar(capas)`: concatena (CRS de la primera).
 - `puntos_a_linea(gdf, campo=None)`: en orden de filas (otro orden: `ordenar_filas` antes, o `cargar_puntos(orden=)`); `campo` = una línea por grupo; ≥2 puntos. Los multipuntos se separan en sus puntos, en orden, y AVISA.
-- `puntos_a_poligono(gdf, campo=None, forma="orden", lado_max=0.0)`: ≥3 puntos; con `campo`, uno por grupo. `forma`: `"orden"` (vértices en orden de filas; AVISA si sale en moño y lo devuelve), `"convexa"` (convex hull, no depende del orden) o `"concava"` (Delaunay erosionado desde el borde: quita los triángulos de borde con algún lado > `lado_max` m; siempre una pieza, sin huecos, con todos los puntos dentro). `lado_max` solo con `"concava"`: 0 = lo más ajustado; ≥ la arista más larga = la convexa. Es un supuesto que se declara; de referencia imprime la rejilla `sqrt(area convexa / n)` (de 2 a 4 veces). Con margen `d` después, por encima de `2d` rellena vacíos que el margen no uniría. Con CRS en grados (KML, GPX), la cóncava calcula en el UTM del dato (`detectar_utm`) y devuelve en grados. Los multipuntos se separan en sus puntos y AVISA. FALLA con `lado_max` en otra forma, con CRS en pies para la cóncava, y con las tres formas si los puntos están en línea: ancho medio de la envolvente (2·área/perímetro) < 1 m.
+- `puntos_a_poligono(gdf, campo=None, forma="orden", lado_max=0.0)`: ≥3 puntos; con `campo`, uno por grupo. `forma`: `"orden"` (vértices en orden de filas; AVISA si sale en moño y lo devuelve), `"convexa"` (convex hull, no depende del orden) o `"concava"` (Delaunay erosionado desde el borde: quita los triángulos de borde con algún lado > `lado_max` m; siempre una pieza, sin huecos, con todos los puntos dentro). `lado_max` solo con `"concava"`: 0 = lo más ajustado; ≥ la arista más larga = la convexa. Es un supuesto que se declara; de referencia imprime la rejilla `sqrt(area convexa / n)` (de 2 a 4 veces). Con margen `d` después, por encima de `2d` rellena vacíos que el margen no uniría. Con CRS en grados (KML, GPX), la cóncava calcula en el UTM del dato (`detectar_utm`) y devuelve en grados. Los multipuntos se separan en sus puntos y AVISA.
 - `linea_a_poligono(gdf)`: cierra cada línea en polígono. De una multilínea solo cierra el primer tramo y AVISA. Una geometría nula sigue nula. FALLA si no son líneas, y con toda la capa si alguna línea tiene < 3 vértices: dice cuántas y la primera entidad (no las salta: perdería entidades en silencio). AVISA si alguna línea se cruza y deja un polígono inválido: .shp y .gpkg lo escriben, KML/KMZ FALLAN (`reparar_geometrias` antes).
 - `poligono_a_linea(gdf)`: contorno de cada polígono como línea, con atributos y CRS. Los huecos quedan como partes de una MultiLineString. FALLA si no son polígonos.
-- `crear_cuadro(gdf, margen=0)`: bounding box ampliado `margen`. FALLA con CRS geográfico salvo con margen 0. VER: R4.
+- `crear_cuadro(gdf, margen=0)`: bounding box ampliado `margen`. VER: R4.
 - `cuadros_mde(predio, resolucion=None, margen_borde_celdas=None, margen_salida=0.0, parametros=None)` → `(cuadro_recorte, cuadro_salida)`. `cuadro_salida` = el extent del MDE; `cuadro_recorte` = salida ampliada `margen_borde_celdas × resolucion`, al que se recortan curvas y cauces. Con `parametros=p` toma los dos del dict. TRAMPA: sin `margen_salida=2*h` la ventana de Horn deja NaN el anillo del borde. VER: P1.
 - `limpiar_vacias(gdf)`: quita geometrías vacías o nulas.
 - `reparar_geometrias(gdf)`: `make_valid` y descarta vacías y esquirlas. No `buffer(0)` (en un moño se queda con media superficie).
 - `calcular_superficie(gdf, campo=None, unidad="ha", decimales=2)`: columna de área (`"m2"`, `"ha"`, `"km2"`) con cualquier CRS (geográfico: elipsoide). Redondea a `decimales` (2 por defecto); el .shp guarda esos decimales en el .dbf. VER: R2.
 - `superficie_total_ha(gdf)` → número sin redondear; capa vacía 0.0. FALLA si el CRS no es proyectado en metros. La estricta de las guardas.
 - `superficie_total(gdf, unidad="ha")` → número sin redondear, con cualquier CRS.
-- `comprobar_particion(capas, zona, tolerancia_ha)` → `(falta_ha, solape_ha)`. Mide por separado hueco, exceso y doble conteo, y compara cada uno contra la tolerancia (una cifra neta compensaría). Con una capa, comprueba que sus filas parten la zona. FALLA si alguno pasa, con piezas y centroide. VER: R9.
+- `comprobar_particion(capas, zona, tolerancia_ha)` → `(falta_ha, solape_ha)`. Mide por separado hueco, exceso y doble conteo, y compara cada uno contra la tolerancia (una cifra neta compensaría). Con una capa, comprueba que sus filas parten la zona. VER: R9.
 - `longitud_total_m(gdf)` → metros sin redondear. FALLA si el CRS no es proyectado en metros.
 - `longitud_total(gdf, unidad="m")` → longitud (perímetro en polígonos) con cualquier CRS.
 - `concordancia_lineas(lineas, referencia, tolerancias, zona=None)` → DataFrame por `tol`: `km_lineas`, `km_referencia`, `precision_pct`, `cobertura_pct`, en las DOS direcciones (una sola engaña). `tolerancias` es escalera: se lee si el orden entre redes aguanta todos los peldaños. TRAMPA: un juez no puede ser insumo; si `referencia` entró como `quiebres`, se parece por construcción (usa `bloques_ajedrez`). FALLA con CRS distinto o geográfico.
@@ -897,14 +834,14 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `union_espacial(gdf, otro, como="left", predicado="intersects")`: join espacial sin cortar geometrías. TRAMPA: duplica la fila si dos entidades la tocan.
 - `entidad_a_punto(gdf, dentro=True)`: un punto por entidad. `dentro=True` usa `representative_point()` (siempre dentro). TRAMPA: el centroide de una U cae fuera y un join posterior le pega datos del vecino.
 - `vertices_a_puntos(gdf)`: un punto por vértice con los atributos de su entidad y `PARTE`, `ANILLO` (0 exterior, 1+ huecos) y `VERTICE`. Sin el vértice de cierre repetido. Acepta multipartes sin separar. NO copia las columnas de área ni de longitud (`SUP`, `AREA`, `PERIMETRO`...): repetidas por vértice, su suma multiplica la superficie. Para un punto por entidad, `entidad_a_punto`.
-- `cercano(gdf, otro, campo_id=None, max_distancia=None)`: añade `DIST_M` y `ID_CERCA`. Una fila por entidad aunque haya empates (AVISA cuántos). FALLA con CRS geográfico.
+- `cercano(gdf, otro, campo_id=None, max_distancia=None)`: añade `DIST_M` y `ID_CERCA`. Una fila por entidad aunque haya empates (AVISA cuántos).
 - `puntos_sobre_linea(gdf, intervalo, incluir_final=True)`: cadenamiento con `CADENA_M` e `ID_LINEA`; `incluir_final` añade el extremo.
 - `identidad(gdf, otro)`: `gdf` entera partida donde la pisa `otro`, con columnas de las dos. Mueve la geometría (R2): una superficie heredada se copia a cada pedazo.
 - `union(gdf, otro)`: todo lo de las dos partido en sus cruces. No es `disolver` ni `fusionar`. Mueve la geometría.
 - `thiessen(puntos, zona)`: Voronoi recortado a `zona` con los atributos de su punto; parte `zona` exacta. FALLA con puntos duplicados o CRS geográfico.
 - `partir_por_linea(poligonos, lineas)`: una fila por pieza. AVISA de polígonos tocados que salieron enteros (línea que no atraviesa). Mueve la geometría.
 - `calcular_longitud(gdf, campo=None, unidad="m", decimales=2)`: columna de longitud (`"m"`, `"km"`), cualquier CRS; en polígonos es el perímetro. VER: R2.
-- `calcular_coordenadas(gdf, crs=None, formato="decimal", decimales=None)`: coordenadas de cada PUNTO en `crs` sin mover la geometría (`LAT`/`LON` o `X`/`Y`; `formato="gms"` en texto). FALLA con líneas o polígonos (usa `entidad_a_punto`), con multipuntos (usa `separar_multipartes`: el centroide caería donde no hay ningún punto) y con `gms` en CRS proyectado.
+- `calcular_coordenadas(gdf, crs=None, formato="decimal", decimales=None)`: coordenadas de cada PUNTO en `crs` sin mover la geometría (`LAT`/`LON` o `X`/`Y`; `formato="gms"` en texto). FALLA si no son puntos: `entidad_a_punto` o `separar_multipartes` antes.
 - `medir_geodesico(gdf)`: añade `SUP_GEO` (ha) y `LONG_GEO` (m) sobre el elipsoide; imprime la diferencia contra el cálculo plano.
 - `simplificar(gdf, tolerancia, conservar_topologia=True)`: con polígonos simplifica la cobertura (los vecinos siguen encajando); la tolerancia es por área, usa el tamaño de píxel. FALLA si la capa de polígonos no es una partición; las juntas en T de `poligonizar` las noda sola. TRAMPA: las líneas van cada una por su cuenta, y dos curvas de nivel vecinas pueden cruzarse. VER: M1.
 - `cerrar_microhuecos(gdf, distancia)`: cada rendija entre 2+ polígonos va al vecino de borde más largo. No conoce la zona: `recortar` otra vez después. Tras `poligonizar` no hace falta.
@@ -920,7 +857,7 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `cargar_raster(ruta, crs=None)` → `(array, transform, crs, resolucion_m)`, siempre con el norte arriba. `crs` ASIGNA el CRS si el archivo no lo trae (un .xyz de INEGI: está en sus metadatos); FALLA si trae otro. NoData entra como NaN; aplica `scale`/`offset` (sin él, un Sentinel-2 L2A da un NDVI sesgado). Lee la banda 1; AVISA si hay más.
 - `cargar_bandas(ruta, bandas=(1, 2, 3))` → la misma tupla con el array 3D `(banda, y, x)`, bandas numeradas desde 1. Sale en float (en uint8, `nir - rojo` hace underflow). Lee el ráster entero: para un predio, `recortar_raster(bandas=)`. Con una banda por archivo, usa `recortar_raster` por banda.
 - `guardar_raster(arr, ruta, transform, crs, nombres=None)`: GeoTIFF float32 con NoData NaN (float64 si algún valor supera 2**24, p. ej. una acumulación de flujo grande); 2D, 3D o lista de 2D (una banda cada uno). `nombres` en multibanda siempre: es lo único que viaja con el archivo. TRAMPA: no guardes el MDE acondicionado (R6).
-- `recortar_raster(ruta, mascara, nodata=nan, crs=None, bandas=None)` → la tupla de 4; `bandas=(3, 4)` da un array 3D en ese orden y `bandas=3`, uno 2D; sin él lee la 1 y AVISA si hay más; `crs` como en `cargar_raster`, y sin CRS FALLA; también sobre la URL de un COG. Sale float aunque el archivo sea entero. El `crs` es de rasterio (sin `.name`: `pyproj.CRS(crs).name`). FALLA "no intersecta" cuando la escena no cubre la zona (no es de proyección), con los dos extents.
+- `recortar_raster(ruta, mascara, nodata=nan, crs=None, bandas=None)` → la tupla de 4; `bandas=(3, 4)` da un array 3D en ese orden y `bandas=3`, uno 2D; sin él lee la 1 y AVISA si hay más; alinea la máscara al CRS del ráster y aplica `scale`/`offset`; `crs` como en `cargar_raster`, y sin CRS FALLA; también sobre la URL de un COG. Sale float aunque el archivo sea entero. El `crs` es de rasterio (sin `.name`: `pyproj.CRS(crs).name`).
 - `mosaico(rutas, mascara, crs=None, metodo=nearest)` → la tupla de 4: junta rásters de una banda leyendo solo el rectángulo de `mascara`. Si traen varias bandas junta la 1 y AVISA. En el solape gana la primera ruta. AVISA del % de la máscara sin dato. FALLA con escalas u offsets distintos entre fuentes.
 - `rellenar_nodata(arr)`: NaN ← píxel válido más cercano. Solo para hidrología (R6, R8).
 - `mascara_relleno(mde_original, iteraciones=1)`: celdas cuya ventana 3x3 tocó el relleno. Salida de emergencia para un .tif que ya venía relleno: `calcular_pendiente(..., invalidar=relleno)`.
@@ -937,9 +874,9 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 - `combinar_categorias(a, b, factor=10)`: `a*factor+b` (se recupera con `//` y `%`). FALLA si `factor` no supera al máximo de `b` o hay negativos (el -1 de NoData), si `a` o `b` no son de clases enteras (`reclasificar_rangos` antes) o si no tienen la misma forma.
 - `poligonizar(arr, transform, crs, mascara=None, campo="valor")`: ráster → polígonos; ignora el 0 (recodifica si es una clase) y el NaN, que es sin dato. Usa `mascara` para no vectorizar de más.
 - `limpiar_moteado(arr, min_pixeles, conectividad=4, mascara=None, exentos=None)`: sieve de GDAL; las regiones menores a `min_pixeles` van a su vecino mayor. `mascara` con el NoData fuera (`codigos > 0`). `exentos` = códigos que ni se absorben ni absorben (la cinta de la clase alta, en una sola pasada). FALLA si `arr` no es de clases enteras (`reclasificar_rangos` antes). VER: P1.
-- `resumen_raster(arr, transform=None)` → dict `n_celdas`, `n_nan`, `min`, `max`, `media`, `desv`, `p5`, `p50`, `p95` y, con `transform`, `ha_sin_dato`. FALLA si todo es NaN. Un -9999 numérico se ve en `min`.
+- `resumen_raster(arr, transform=None)` → dict `n_celdas`, `n_nan`, `min`, `max`, `media`, `desv`, `p5`, `p50`, `p95` y, con `transform`, `ha_sin_dato`. Un -9999 numérico se ve en `min`.
 - `sombreado(mde, resolucion, azimut=315.0, altitud=45.0, z_factor=1.0)` → uint8 0-255 (Horn). 0 es NoData y sombra total.
-- `estadisticas_zonales(arr, transform, zonas, campo, estadisticas=("media", "min", "max", "n"))` → DataFrame por zona con `n_celdas` y `n_nan`; una celda es de la zona si su centro cae dentro. AVISA de zonas más chicas que el píxel. FALLA con zonas solapadas (`resolver_por_prioridad`) o si ninguna cubre una celda (otro CRS).
+- `estadisticas_zonales(arr, transform, zonas, campo, estadisticas=("media", "min", "max", "n"))` → DataFrame por zona con `n_celdas` y `n_nan`; una celda es de la zona si su centro cae dentro. AVISA de zonas más chicas que el píxel (salen NaN). FALLA con zonas encimadas: `resolver_por_prioridad` antes.
 - `alinear_rasters(referencia, *otros, metodo=bilinear)` → arrays en la malla de `referencia`; cada ráster es `(arr, transform, crs)`. TRAMPA: misma forma con distinto transform se suma sin error y da basura. Categóricos: `nearest`.
 - `curvas_de_nivel(mde, transform, crs, equidistancia, base=0.0, campo="cota")` → líneas con `campo`, niveles `base + k*equidistancia`, en las unidades de z del MDE. El NaN corta la curva. No suaviza: un MDE ruidoso pasa antes por `suavizar_raster`. También es el control de un MDE interpolado: compáralas con las de partida con `concordancia_lineas`. VER: M1.
 - `vista_previa(capa_o_array, ruta, transform=None, ancho_px=1200)`: PNG en grises para mirar (array estirado p2-p98, capa en blanco; tupla `(array, capa)` con `transform`). No es una lámina. Opcional; no va al entregable.
@@ -966,8 +903,8 @@ Escritura (`guardar`): .shp, .gpkg, .geojson, .json, .fgb, .gml, .tab, .gpx, .km
 
 Solo Sentinel-2 L2A (`sentinel-2-c1-l2a`). Ni mapas base comerciales ni XYZ (sus licencias prohíben analizarlos). Cita obligatoria: `cita_sentinel2`.
 
-- `buscar_sentinel2(predio, fechas, nubes_max=80)` → escenas, una por fecha, de menos a más nubes: dict `fecha`, `teselas`, `cubre` (% del predio), `nubes` (de la tesela entera, no del predio) y `urls`. `fechas` obligatoria. FALLA sin resultados (ValueError), con la red caída (RuntimeError) o sin certificados raíz en ese Python (RuntimeError al primer intento, con qué ejecutar en macOS o Linux).
-- `imagen_sentinel2(predio, fechas=None, escenas=None, bandas=None, limpio_min=99.0, max_fechas=3, max_revisar=10, crs=None, margen_nube=2, max_dias=30, escenas_relleno=None)` → `(bandas, transform, crs, resolucion, informe, origen)`. `fechas` o `escenas`, exactamente uno. `bandas` sale como dict `azul`, `verde`, `rojo`, `nir` (B8), `swir1`, `swir2` en reflectancia 0 a 1, NaN fuera, en nube y sin dato; acepta otros assets (`{asset: nombre}`). Elige la primera fecha con `limpio_min` % limpio en `scl` que cubra el predio; si no, rellena píxel a píxel con la fecha más cercana hasta `max_fechas` y `max_dias`. `escenas_relleno` nunca son la principal. `informe`: `fecha`, `teselas`, `nubes`, `cubre`, `dias`, `limpio_pct`, `aporta_pct`, `usada`; `origen`: la fila de cada píxel. TRAMPA: un nombre fuera de los seis rompe `indice_vegetacion(**bandas)`; `scl` es pobre; `swir` es de 20 m reales. AVISA del % sin dato. Si el predio cruza dos husos, pasa `crs=`.
+- `buscar_sentinel2(predio, fechas, nubes_max=80)` → escenas, una por fecha, de menos a más nubes: dict `fecha`, `teselas`, `cubre` (% del predio), `nubes` (de la tesela entera, no del predio) y `urls`. `fechas` obligatoria.
+- `imagen_sentinel2(predio, fechas=None, escenas=None, bandas=None, limpio_min=99.0, max_fechas=3, max_revisar=10, crs=None, margen_nube=2, max_dias=30, escenas_relleno=None)` → `(bandas, transform, crs, resolucion, informe, origen)`. `fechas` o `escenas`, exactamente uno. `bandas` sale como dict `azul`, `verde`, `rojo`, `nir` (B8), `swir1`, `swir2` en reflectancia 0 a 1, NaN fuera, en nube y sin dato; acepta otros assets (`{asset: nombre}`). Elige la primera fecha con `limpio_min` % limpio en `scl` que cubra el predio; si no, rellena píxel a píxel con la fecha más cercana hasta `max_fechas` y `max_dias`. `escenas_relleno` nunca son la principal. `informe`: `fecha`, `teselas`, `nubes`, `cubre`, `dias`, `limpio_pct`, `aporta_pct`, `usada`; `origen`: por píxel, la fila del `informe` desde 0 (NaN sin dato). TRAMPA: un nombre fuera de los seis rompe `indice_vegetacion(**bandas)`; `scl` es pobre; `swir` es de 20 m reales. Si el predio cruza dos husos, pasa `crs=`.
 
 ### metrologia.py: las reglas, aritmética pura (nada mide)
 
@@ -983,12 +920,12 @@ Solo Sentinel-2 L2A (`sentinel-2-c1-l2a`). Ni mapas base comerciales ni XYZ (sus
 
 ### lamina.py: PNG de revisión con color, leyenda, escala y cita
 
-Sin georreferencia ni mapa base. Los paneles se arman con los `panel_*` y se pasan en lista a `lamina`, en orden de lectura.
+Sin georreferencia ni mapa base. Los paneles se arman con los `panel_*` y se pasan en lista a `lamina`, en orden de lectura. `contorno` es una capa, en cualquier CRS: se reproyecta sola.
 
 - `panel_rgb(bandas, transform, crs, titulo, contorno=None, estirado=None)` → panel en color natural con `rojo`, `verde`, `azul`; estirado sobre las tres juntas.
 - `panel_continuo(arr, transform, crs, titulo, paleta, unidad, contorno=None, estirado=None)` → panel con barra de color; `paleta` `"gris"`, `"divergente"` (simétrica en 0) o `"vegetacion"`. `estirado=(vmin, vmax)` es un número tecleado (R1).
 - `panel_clases(arr, transform, crs, titulo, etiquetas, colores, contorno=None)` → panel con leyenda; `etiquetas` el dict de `reclasificar_rangos`, `colores` con las mismas claves.
-- `lamina(paneles, ruta, cita, columnas=None, titulo=None, pie=None, ancho_px=2000)` → dict con `ruta`, tamaño, escala y una fila por panel. `cita` es keyword sin default (`cita_sentinel2(informe)` o `None` con datos propios). Paneles con la misma `(paleta, unidad)` comparten estirado; sin dato en lavanda con su %. FALLA si los paneles no comparten forma, `transform` y `crs` (`alinear_rasters`), o con CRS en grados.
+- `lamina(paneles, ruta, cita, columnas=None, titulo=None, pie=None, ancho_px=2000)` → dict con `ruta`, tamaño, escala y una fila por panel. `cita` es keyword sin default (`cita_sentinel2(informe)` o `None` con datos propios). Paneles con la misma `(paleta, unidad)` comparten estirado; sin dato en lavanda con su %. FALLA si los paneles no comparten malla: `alinear_rasters` antes.
 - `rotulo_escenas(informe)` → texto con las fechas usadas y su `aporta_pct`, para el título.
 - `cita_sentinel2(*informes)` → `"Contains modified Copernicus Sentinel data AAAA"` con los años usados; acepta varios informes.
 

@@ -15,7 +15,7 @@ La documentación completa viene dentro del paquete instalado, en `GEOPHIS.md`, 
    ```
 2. Si geophis no está instalado, instálalo con `pip install geophis` y repite el paso 1. Si el archivo no existe, la versión es anterior a la que lo incluye: `pip install -U geophis`.
 3. Lee `GEOPHIS.md` completo antes de escribir, corregir o convertir código con geophis, y antes de responder sobre la librería. No lo leas por fragmentos ni escribas de memoria. Si no puedes leerlo, avisa y detente.
-4. Sigue sus reglas (R1 a R9), sus recetas (M1, M2 y P1 a P3) y su sección "Para la IA" (IA1 a IA5).
+4. Sigue sus reglas (R1 a R9), sus recetas (M1, M2 y P1 a P3) y su sección "Para la IA" (IA1 a IA6).
 5. Corre el script tú y lee la salida de consola completa: los avisos de la librería salen por consola. IA3 (pedir la consola) aplica solo cuando el usuario es quien ejecuta.
 
 Las normas propias del usuario o del equipo (nombres de archivo, rutas, entrega) van en el `AGENTS.md` o `CLAUDE.md` de su carpeta de trabajo, no en este skill.

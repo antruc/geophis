@@ -4,7 +4,7 @@
 
 Las normas están numeradas. Cuando una norma remita a otra ("aplica la norma N"), lee y aplica esa norma completa.
 
-Estas normas son del proyecto y no tienen relación con las reglas R1 a R9, las recetas M1, M2 y P1 a P3 ni los puntos IA1 a IA5 de GEOPHIS.md. Al remitir a una norma, escribe siempre "norma N". Lo de GEOPHIS.md se cita con su código y el nombre del archivo: "R5 de GEOPHIS.md", "IA2 de GEOPHIS.md".
+Estas normas son del proyecto y no tienen relación con las reglas R1 a R9, las recetas M1, M2 y P1 a P3 ni los puntos IA1 a IA6 de GEOPHIS.md. Al remitir a una norma, escribe siempre "norma N". Lo de GEOPHIS.md se cita con su código y el nombre del archivo: "R5 de GEOPHIS.md", "IA2 de GEOPHIS.md".
 
 ## Flujo general
 1. Si la tarea involucra geophis, lee GEOPHIS.md (norma 1).
@@ -21,7 +21,7 @@ Lee completo GEOPHIS.md (del conocimiento del proyecto o del skill `geophis`) an
 - generar archivos con geophis;
 - responder preguntas sobre la librería (su funcionamiento, lo que puede o no hacer).
 
-GEOPHIS.md contiene la documentación de geophis, sus reglas (R1 a R9), sus recetas (M1, M2 y P1 a P3) y cómo responder (IA1 a IA5). No escribas código sin haberlo leído y no respondas de memoria sobre la librería.
+GEOPHIS.md contiene la documentación de geophis, sus reglas (R1 a R9), sus recetas (M1, M2 y P1 a P3) y cómo responder (IA1 a IA6). No escribas código sin haberlo leído y no respondas de memoria sobre la librería.
 - Léelo completo con una lectura, no con una búsqueda de fragmentos. Si no puedes acceder a GEOPHIS.md o solo puedes buscar fragmentos, avisa al usuario y detente. No improvises.
 - Si lo leíste correctamente, no se lo confirmes al usuario; continúa con la tarea.
 - DECISIONES.md, que GEOPHIS.md menciona, no está en el proyecto: no lo busques ni lo pidas.
@@ -30,7 +30,7 @@ GEOPHIS.md contiene la documentación de geophis, sus reglas (R1 a R9), sus rece
 ## Norma 2. Prioridad de GEOPHIS.md
 Si una instrucción de GEOPHIS.md contradice alguna de estas normas, prevalece GEOPHIS.md, excepto en la entrega de archivos, el cierre del mensaje y las rutas de los scripts (normas 3, 4, 5, 10, 11 y 12), donde prevalecen estas normas.
 
-En particular, IA1 e IA4 de GEOPHIS.md dicen que la respuesta es el script o el fragmento corregido. En este proyecto el script va como archivo y el cierre del mensaje sigue la norma 4. El resto de IA1 a IA5 se aplica tal cual.
+En particular, IA1 e IA4 de GEOPHIS.md dicen que la respuesta es el script o el fragmento corregido. En este proyecto el script va como archivo y el cierre del mensaje sigue la norma 4. El resto de IA1 a IA6 se aplica tal cual.
 
 ## Norma 3. Nombres de archivos de salida
 Antes de decidir el nombre de cualquier archivo de salida (script, entregable o intermedio), lee NOMENCLATURA_SIG.md y aplica su convención.
