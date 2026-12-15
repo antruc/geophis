@@ -446,5 +446,5 @@ Con hilos en vez de procesos el spline iba más lento (0.77x): scipy recorre cad
 | Que `acondicionar_mde` repare solo los sumideros | Taparía endorreicas reales; la reparación se pide aparte, después de leer el aviso |
 | Una sola cuenca por desagüe para partir un predio | Deja el 63 % sin cubrir y solapa |
 | Un "PLANO" en la exposición | El plano exacto del TIN es artefacto; se llama "SIN ORIENTACIÓN" y un plano con umbral sale de la pendiente |
-| Que `cargar` elija el lector por extensión (GPX a `cargar_gpx`) | Recursión infinita: `cargar_gpx` llama a `cargar` para las rutas y cuando ninguna capa trae datos. Y cambia lo que devuelve hoy `cargar(gpx, capa="tracks")`. Se queda en `convertir` |
+| Que `cargar` elija el lector por extensión (GPX a `cargar_gpx`) | Recursión infinita: `cargar_gpx` llama a `cargar` cuando ninguna capa trae datos. Y cambia lo que devuelve hoy `cargar(gpx, capa="tracks")`. Se queda en `convertir` |
 | Componer las rutas sumando texto (`SALIDAS + r"\PENDIENTES.shp"`) | Solo funciona en Windows. En Linux la misma línea escribió `.gpkg`, `.gpx`, `.tif`, `.xlsx`, `.csv` y `.png` fuera de la carpeta, con `\` en el nombre y sin aviso; `.kmz` falló y solo `.shp` acertó. Las rutas son `Path` y se componen con `/`: todas las funciones que leen o escriben lo aceptan |

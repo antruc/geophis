@@ -10,7 +10,9 @@ como la tarea y que puedes escribir tú o pedirle a una IA.**
 ![Idioma: español](https://img.shields.io/badge/API-en%20espa%C3%B1ol-red)
 [![Licencia: GPL v3+](https://img.shields.io/badge/licencia-GPL--3.0--or--later-blue)](https://github.com/antruc/geophis/blob/main/LICENSE)
 
-![Logo de geophis](https://raw.githubusercontent.com/antruc/geophis/main/logo.svg)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/antruc/geophis/main/logo.svg" alt="Logo de geophis" width="267">
+</p>
 
 ## Contenido
 
@@ -32,11 +34,11 @@ Para automatizar el trabajo forestal y territorial que termina en un entregable:
 
 **Qué cubre:**
 
-- **Vector y tabla:** cargar, guardar y convertir entre shp, gpkg, geojson, gpx, kml, kmz, CSV y Excel (`convertir("puntos.xlsx", "puntos.kmz", x="X", y="Y", crs=32613)` en una línea); recortar, disolver, zona de influencia, superficies, uniones y edición de campos
-- **Ráster y terreno:** curvas de nivel y pendiente desde un MDE de terreno, no de superficie (LiDAR, dron u oficial; .tif o el .xyz en malla de INEGI, no nubes de puntos LAS/LAZ), clases por rangos con filtro de manchas chicas, índices de vegetación y rutas sobre el terreno o una red de caminos. Si solo tienes una carta de curvas, también interpola el MDE
-- **Hidrología:** flujo, red de drenaje, orden de cauces, cuencas y microcuencas
-- **Sentinel-2:** una imagen limpia de la temporada sobre el predio (99 % o más; si ninguna fecha llega, combina varias), sin cuenta ni token. Aparte, la cita obligatoria y una lámina PNG de revisión
-- **Recetas completas** en [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md): del MDE a las curvas de nivel, a las hectáreas por clase de pendiente o a las cuencas, con todo lo que se decide en un bloque `CONFIG`
+- **Vector y tabla:** convertir entre shp, gpkg, geojson, gpx, kml, kmz, CSV y Excel, también archivos con puntos, líneas y polígonos mezclados; recortar, disolver, zona de influencia, superficies y edición de campos
+- **Ráster y terreno:** curvas de nivel y pendiente por clases desde un MDE de terreno (o desde una carta de curvas), índices de vegetación y rutas. No lee nubes de puntos LAS/LAZ
+- **Hidrología:** red de drenaje, orden de cauces, cuencas y microcuencas
+- **Sentinel-2:** una imagen limpia de la temporada sobre el predio, sin cuenta ni token, con su cita y una lámina PNG de revisión
+- **Recetas completas** en [`GEOPHIS.md`](https://github.com/antruc/geophis/blob/main/src/geophis/GEOPHIS.md), con todo lo que se decide en un bloque `CONFIG`
 
 **Lo que te ahorra frente a un script con geopandas y rasterio a secas:**
 
