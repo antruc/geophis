@@ -326,10 +326,9 @@ Cambiar de proyección no cuesta nada, pero cambiar de datum puede: de NAD27 a U
 - **Los nombres de columna del shapefile** se cortan a 10 caracteres y pueden chocar. Se avisa antes de la corrida, no se renombra: las dos veces que pasó, el arreglo bueno fue elegir un nombre corto con sentido (`SUP`).
 - **El ancho de los campos del .dbf** se fija reescribiendo la cabecera, porque la librería de escritura no lo expone y la alternativa no instala en Python 3.14 en Windows. El texto cuenta bytes: una letra acentuada ocupa 2.
 - **Ordenar es estable (2.2.0).** Con un solo campo pandas ordena con quicksort, y en un empate cambia el orden de las filas: con 20 puntos y una clave que se repite, el orden salió distinto del del archivo. Antes de `puntos_a_linea` eso mueve los vértices sin aviso. `ordenar_filas` y `cargar_puntos(orden=)` conservan el orden del archivo en los empates, y un campo que mezcla números y texto (una celda de Excel de cada tipo) falla en español en vez de con el error de pandas. Lo destapó Nahual, que tenía su propio `ordenar` por las dos razones.
-
 - **`recortar` conserva el orden de las filas.** `gpd.clip` las devuelve en el del índice espacial: un recorrido GPS recortado y unido con `puntos_a_linea` medía 1 762 m en vez de 194, sin aviso.
 - **Una fecha que empieza por el año se lee año-mes-día.** Con `dayfirst=True` pandas lee `2026-02-03` como 2 de marzo, y en ese orden escribe GDAL las fechas con hora de un .shp. Lo demás sigue con el día primero, también en `calcular_fecha_hora`, que leía `03/02/2026` con el mes primero.
-- **Una clave vacía no une con nada.** pandas une nulo con nulo: cada entidad sin clave tomaba los datos de las filas en blanco de la tabla. Por lo mismo, los puntos sin valor en el `campo` de `puntos_a_linea` se omiten con aviso: unirlos entre sí inventaría una línea.
+- **Una clave vacía no une con nada.** pandas une nulo con nulo: cada entidad sin clave tomaba los datos de las filas en blanco de la tabla. Por lo mismo, los puntos sin valor en el `campo` de `puntos_a_linea` se omiten con aviso: unirlos entre sí inventaría una línea. Si no lo tiene ninguno, falla: salía una capa vacía y Nahual la daba por buena.
 - **Los IDs no cambian al pasar de tipo.** Un entero con algún nulo llega como decimal: a texto salía `7.0` y ya no unía con `7`. De texto a entero, con nulos, un ID de 16 cifras o más cambiaba la última.
 - **La elevación pasa de puntos a línea y al revés, y a `<ele>` en los waypoints.** Se perdía sin aviso. Los waypoints la llevan también en la Z al cargarlos: solo en la columna `ELEVATION`, unirlos en línea la perdía. Si falta en algún punto, la línea sale en 2D con aviso, el criterio que ya tenían los tracks: no hay un valor honesto que poner.
 - **Curvas cada 1 m, por el nombre.** Enteros consecutivos son también un índice o los códigos 1, 2, 3 y los valores no los distinguen, así que `detectar_cota` los rechazaba siempre, incluso los de `curvas_de_nivel`. Ahora los acepta si la columna se llama como una cota.
@@ -362,7 +361,7 @@ Se revisó cada formato que escribe `guardar` contra el estándar y contra lo qu
 
 Se decide por `x`/`y`, no por la extensión: `cargar("wkt.csv", crs=...)` ya abre un CSV con columna WKT, y mandar todo .csv a `cargar_puntos` lo rompería. `transformar` es una función y no un nombre (`geometria="puntos_a_linea"`) para que geophis no tenga que conocer el menú de nadie.
 
-### Convertir todo, un archivo por tipo (sin publicar)
+### Convertir todo, un archivo por tipo (2.5.0)
 
 Un GPX de Gaia GPS con 1 waypoint y 1000 tracks se convertía a un .shp de 1 punto, sin aviso. El mismo dato en KML fallaba por mezclar tipos, y otro KML con 107 carpetas daba un .shp vacío porque la primera no traía nada.
 
@@ -375,6 +374,7 @@ Un GPX de Gaia GPS con 1 waypoint y 1000 tracks se convertía a un .shp de 1 pun
 - **De GPX a GPX se copia el archivo, no se convierte.** Una tabla no tiene dónde llevar la hora de cada punto: un GPX de Gaia con 13 697 horas y 18 488 elevaciones salía sin ninguna.
 - **La elevación de rutas y tracks va en la Z, solo si la traen todos los puntos de la línea.** Con uno sin dato habría que inventarlo. Un .shp pone 0 a las líneas sin Z si otras la tienen; se avisa.
 - **`leer_cabecera` lista las capas de un GPX solo si hay más de una con datos.** Antes siempre daba `[]`, y Nahual no tenía cómo saber que había tracks además de waypoints. En KML y KMZ, igual: un KML de Gaia listaba 107 carpetas y 22 estaban vacías. En GeoPackage no se filtra: una tabla vacía puede interesar.
+- **`leer_cabecera` da los campos de un GPX como salen al convertir.** Daba los de GDAL (`name`, `ele`) y `cargar_gpx` los renombra: en Nahual fallaban 21 de las 23 opciones para agrupar u ordenar waypoints. Son fijos, así que van declarados; leer la capa para saberlos sumaba 3 s en un GPX de 4.3 MB.
 - **KML y KMZ escriben las geometrías defectuosas, con aviso.** LIBKML en modo estricto rechaza el archivo entero por un polígono inválido, y 5 de 11 exportaciones reales de Gaia traen alguno: ni un KML de Gaia se podía volver a guardar en KML. El modo estricto se apaga (`LIBKML_STRICT_COMPLIANCE`) solo en esa escritura y solo si hay uno. No se reparan: puede cambiar una superficie. El aviso separa las que vienen defectuosas de origen de las que causa redondear. Ese modo también rechaza coordenadas imposibles, así que `guardar` lo comprueba aparte.
 - **El mismo aviso de defectuosas en los demás formatos.** .shp, .gpkg, .geojson, .fgb, .gml, .tab y .dxf las guardaban calladas. En GPX no: un polígono sale como su contorno, sin superficie que pueda salir mal.
 - **Si `convertir_todo` falla a la mitad, el error nombra los archivos ya escritos.** No se borran: pudieron reemplazar a otros anteriores, que ya no se recuperan.
