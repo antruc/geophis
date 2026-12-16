@@ -392,6 +392,15 @@ def test_exportar_tabla_xlsx_en_mayusculas(tmp_path):
         assert list(pd.read_excel(tmp_path / "x.XLSX")["a"]) == [n]
 
 
+@pytest.mark.parametrize("hoja", ["a/b", "[a]", "", "a" * 32, "'a'", None, 5])
+def test_exportar_tabla_hoja_que_excel_no_admite(tmp_path, hoja):
+    tabla = pd.DataFrame({"a": [1]})
+    with pytest.raises(ValueError, match=r"^exportar_tabla: Excel no admite .* pestaña"):
+        geo.exportar_tabla(tabla, tmp_path / "x.xlsx", hoja=hoja)
+    assert not list(tmp_path.iterdir())
+    geo.exportar_tabla(tabla, tmp_path / "x.csv", hoja=hoja)  # un .csv no tiene pestañas
+
+
 def test_exportar_tabla_xlsx_columna_toda_nula(tmp_path):
     """Las capas de ESRI traen columnas vacías: int(NaN) tumbaba el .xlsx."""
     import pandas as pd

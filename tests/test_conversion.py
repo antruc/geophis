@@ -384,6 +384,19 @@ def test_convertir_todo_asigna_crs_solo_a_la_capa_que_no_lo_trae(tmp_path):
     assert r.geometry.iloc[1].distance(esperado) < 0.01
 
 
+@pytest.mark.filterwarnings("ignore:'crs' was not provided")
+def test_convertir_todo_sin_crs_dice_que_capas_no_lo_traen(tmp_path):
+    sin = (400000, 2200000, None)
+    una = _capas_gpkg(tmp_path / "una.gpkg", con=(600000, 2200000, 32613), sin=sin)
+    with pytest.raises(
+        ValueError, match=r"la capa 'sin' no trae CRS.*\n.*convertir_todo"
+    ):
+        geo.convertir_todo(una, tmp_path / "s.shp")
+    varias = _capas_gpkg(tmp_path / "v.gpkg", **{f"c{i}": sin for i in range(7)})
+    with pytest.raises(ValueError, match=r"las capas 'c0', .*'c4' y 2 más no traen CRS"):
+        geo.convertir_todo(varias, tmp_path / "s.shp")
+
+
 def test_convertir_todo_crs_distinto_falla_si_todas_lo_traen(tmp_path):
     punto = (600000, 2200000, 32613)
     gpkg = _capas_gpkg(tmp_path / "v.gpkg", uno=punto, dos=punto)

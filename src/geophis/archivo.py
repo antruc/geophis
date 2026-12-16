@@ -1817,6 +1817,8 @@ def exportar_tabla(
     las fechas salen DD/MM/AAAA (con hora si alguna la trae).
     """
     ext = _exigir_salida(ruta, _EXT_TABLA, "tabla")
+    if ext != ".csv":
+        _exigir_hoja(hoja)
     os.makedirs(os.path.dirname(os.path.abspath(ruta)), exist_ok=True)
     # Sin geometría (`gdf[cols]` sin ella, o `estadisticas_de_resumen`) ya es
     # tabla: no hay nada contra qué comprobar el área ni qué quitar.
@@ -1834,6 +1836,22 @@ def exportar_tabla(
     if _mostrar():
         print(f"exportar_tabla: '{ruta}' {len(tabla)} filas, {len(tabla.columns)} campos")
     return ruta
+
+
+def _exigir_hoja(hoja: Any) -> None:
+    """Falla si Excel no admite `hoja` como pestaña: openpyxl lo dice en inglés, o no lo dice."""
+    if (
+        not isinstance(hoja, str)
+        or not 1 <= len(hoja) <= 31
+        or re.search(r"[\\*?:/\[\]]", hoja)
+        or hoja[0] == "'"
+        or hoja[-1] == "'"
+    ):
+        raise ValueError(
+            f"Excel no admite {hoja!r} como nombre de pestaña: debe ser un texto de 1 a "
+            "31 caracteres, sin \\ / ? * : [ ] y sin apóstrofo al inicio o al final.\n"
+            '   Haz: hoja="Hoja1"'
+        )
 
 
 def _escribir_xlsx(tabla: pd.DataFrame, ruta: str, hoja: str) -> None:
@@ -2145,7 +2163,18 @@ def _leer_capas(
     elif ext == ".gpx":
         partes = {c: _sin_campos_vacios(_callado(cargar_gpx)(ruta, c)) for c in capas}
     else:
-        sin_crs = _capas_sin_crs(ruta, capas) if crs is not None else []
+        sin_crs = _capas_sin_crs(ruta, capas)
+        if sin_crs and crs is None:
+            una = len(sin_crs) == 1
+            nombres = ", ".join(f"'{c}'" for c in sin_crs[:5])
+            mas = f" y {len(sin_crs) - 5} más" if len(sin_crs) > 5 else ""
+            raise ValueError(
+                f"en '{ruta}' {'la capa' if una else 'las capas'} {nombres}{mas} no "
+                f"{'trae' if una else 'traen'} CRS: hay que decir en qué sistema están "
+                "sus coordenadas.\n"
+                "   Haz: convertir_todo(entrada, salida, crs=32613); solo se asigna a las "
+                "que no lo traen"
+            )
         # si todas traen el suyo, `crs` va a todas: `_leer` falla si no coincide
         partes = {
             c: _leer(ruta, c, crs=crs if c in sin_crs or not sin_crs else None)
