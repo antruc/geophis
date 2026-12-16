@@ -403,3 +403,20 @@ def test_waypoints_a_linea_conservan_la_elevacion(tmp_path, capsys, eles, con_z)
     assert list(pts.has_z) == [e is not None for e in eles]
     assert geo.puntos_a_linea(pts).has_z.iloc[0] == con_z
     assert ("vienen sin elevación" in capsys.readouterr().out) != con_z
+
+
+@pytest.mark.parametrize("capa", ["waypoints", "routes", "tracks"])
+def test_leer_cabecera_da_los_campos_de_cargar_gpx(tmp_path, capa):
+    # con los de GDAL (`name`, `ele`), una interfaz ofrecía campos que no existen al
+    # convertir
+    ruta = tmp_path / "t.gpx"
+    punto = '{} lat="20" lon="-104"><ele>5</ele></{}>'
+    rtept, trkpt = (f"<{punto.format(p, p)}" * 2 for p in ("rtept", "trkpt"))
+    ruta.write_text(
+        '<gpx version="1.1" creator="x" xmlns="http://www.topografix.com/GPX/1/1">'
+        f"<{punto.format('wpt', 'wpt')}<rte><name>r</name>{rtept}</rte>"
+        f"<trk><name>t</name><trkseg>{trkpt}</trkseg></trk></gpx>"
+    )
+    leidos = geo.cargar_gpx(ruta, capa)
+    campos = [c for c in leidos.columns if c != leidos.geometry.name]
+    assert geo.leer_cabecera(ruta, capa)["campos"] == campos

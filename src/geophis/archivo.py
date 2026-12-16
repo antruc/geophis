@@ -2935,6 +2935,14 @@ def _sugerir_xy(campos: list[str]) -> tuple[str | None, str | None]:
     return x, y
 
 
+# Campos que dan `cargar_waypoints` y `cargar_tracks`, que renombran y quitan los de
+# GDAL. Las rutas conservan los suyos.
+_CAMPOS_LEIDOS_GPX = {
+    "waypoints": ["NAME", "LAYER", "ELEVATION", "time", "sym"],
+    "tracks": ["NAME", "LAYER", "gpxx_DisplayColor", "START_TIME", "END_TIME"],
+}
+
+
 def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[str, Any]:
     """Qué hay en un archivo SIN cargar sus entidades: capas, campos, tipo, CRS y conteo.
 
@@ -2951,6 +2959,8 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     - `capas`: las del archivo si hay más de una; [] si hay una sola. En GPX
       y KML/KMZ solo cuentan las que traen datos: un GPX siempre declara cinco,
       y un KML, sus carpetas vacías. Pedir una vacía con `capa=` sí se puede.
+    - `campos`: los que da el lector de cada formato (en GPX, `cargar_gpx`), sin la
+      geometría.
     - `tipos`: familias sin "Multi" (`Point`, `LineString`, `Polygon`), o
       None si la capa está vacía. KML y capas mixtas no declaran el tipo y se
       leen SOLO las geometrías; un tipo sin familia (`GeometryCollection`)
@@ -3029,6 +3039,8 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         # solo queda elegir X e Y
         return _reportar_tabla(ruta, tabla)
     campos = [str(c) for c in info["fields"]]
+    if ext == ".gpx":
+        campos = list(_CAMPOS_LEIDOS_GPX.get(capa, campos))
     if ext in (".kml", ".kmz") and n:
         # El esquema de LIBKML trae id, timestamp, tessellate... y la tabla de
         # ArcGIS como un solo texto; los campos son los que da `cargar`.
