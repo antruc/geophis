@@ -2264,7 +2264,7 @@ def cargar_gpx(ruta: str | PathLike[str], capa: str | None = None) -> gpd.GeoDat
     tracks sale sin entidades. Aquí, sin `capa`, se lee la primera que trae
     datos (waypoints > routes > tracks). Waypoints van por `cargar_waypoints`
     y tracks por `cargar_tracks`, con fecha y hora legibles; las rutas traen todos
-    sus campos. Rutas y tracks llevan la elevación en la Z. Es lo que usa
+    sus campos. Las tres llevan la elevación en la Z. Es lo que usa
     `convertir` con un .gpx de entrada.
 
         pts = geo.cargar_gpx("campo.gpx")                 # la capa con datos
@@ -2399,12 +2399,20 @@ def cargar_waypoints(ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
     Columnas de salida: NAME, LAYER (constante 'Waypoint'), ELEVATION, time
     (ISO UTC tal cual, p.ej. 2026-02-21T16:09:47Z), sym. Descarta las ~18
     columnas vacías del esquema fijo de GPX (magvar, hdop, link*, cmt...).
+    La elevación va también en la Z del punto, como en tracks y rutas; uno sin
+    <ele> queda en 2D.
     """
     _exigir_archivo(ruta)
     with _traducir_avisos(), _traducir_errores(ruta):
         gdf = gpd.read_file(ruta, layer="waypoints")
     # ele/time pueden faltar en GPX de otras fuentes; None en vez de reventar
     ele = gdf.get("ele")
+    puntos = gdf.geometry.to_numpy().copy()
+    if ele is not None:
+        con_ele = ele.notna().to_numpy()
+        puntos[con_ele] = shapely.force_3d(
+            puntos[con_ele], ele[con_ele].to_numpy(dtype=float)
+        )
     t = pd.to_datetime(gdf["time"], utc=True) if "time" in gdf.columns else None
     salida = gpd.GeoDataFrame(
         {
@@ -2414,7 +2422,7 @@ def cargar_waypoints(ruta: str | PathLike[str]) -> gpd.GeoDataFrame:
             "time": t.dt.strftime("%Y-%m-%dT%H:%M:%SZ") if t is not None else None,
             "sym": gdf.get("sym"),
         },
-        geometry=gdf.geometry,
+        geometry=puntos,
         crs=gdf.crs,
     )
     if _mostrar():

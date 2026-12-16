@@ -331,7 +331,7 @@ Cambiar de proyección no cuesta nada, pero cambiar de datum puede: de NAD27 a U
 - **Una fecha que empieza por el año se lee año-mes-día.** Con `dayfirst=True` pandas lee `2026-02-03` como 2 de marzo, y en ese orden escribe GDAL las fechas con hora de un .shp. Lo demás sigue con el día primero, también en `calcular_fecha_hora`, que leía `03/02/2026` con el mes primero.
 - **Una clave vacía no une con nada.** pandas une nulo con nulo: cada entidad sin clave tomaba los datos de las filas en blanco de la tabla. Por lo mismo, los puntos sin valor en el `campo` de `puntos_a_linea` se omiten con aviso: unirlos entre sí inventaría una línea.
 - **Los IDs no cambian al pasar de tipo.** Un entero con algún nulo llega como decimal: a texto salía `7.0` y ya no unía con `7`. De texto a entero, con nulos, un ID de 16 cifras o más cambiaba la última.
-- **La elevación pasa de puntos a línea y al revés, y a `<ele>` en los waypoints.** Se perdía sin aviso. Si falta en algún punto, la línea sale en 2D con aviso, el criterio que ya tenían los tracks: no hay un valor honesto que poner.
+- **La elevación pasa de puntos a línea y al revés, y a `<ele>` en los waypoints.** Se perdía sin aviso. Los waypoints la llevan también en la Z al cargarlos: solo en la columna `ELEVATION`, unirlos en línea la perdía. Si falta en algún punto, la línea sale en 2D con aviso, el criterio que ya tenían los tracks: no hay un valor honesto que poner.
 - **Curvas cada 1 m, por el nombre.** Enteros consecutivos son también un índice o los códigos 1, 2, 3 y los valores no los distinguen, así que `detectar_cota` los rechazaba siempre, incluso los de `curvas_de_nivel`. Ahora los acepta si la columna se llama como una cota.
 
 ### Leer una tabla sin adivinar

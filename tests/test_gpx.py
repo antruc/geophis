@@ -386,3 +386,20 @@ def test_la_elevacion_de_los_puntos_va_a_ele(tmp_path):
     geo.guardar(g, tmp_path / "p.gpx")
     elevacion = geo.cargar_waypoints(tmp_path / "p.gpx")["ELEVATION"]
     assert elevacion.iloc[0] == 5 and elevacion.isna().iloc[1]
+
+
+@pytest.mark.parametrize("eles, con_z", [((5, 6), True), ((5, None), False)])
+def test_waypoints_a_linea_conservan_la_elevacion(tmp_path, capsys, eles, con_z):
+    ruta = tmp_path / "w.gpx"
+    wpts = "".join(
+        f'<wpt lat="2{i}" lon="-104">{"" if e is None else f"<ele>{e}</ele>"}</wpt>'
+        for i, e in enumerate(eles)
+    )
+    ruta.write_text(
+        '<gpx version="1.1" creator="x" xmlns="http://www.topografix.com/GPX/1/1">'
+        f"{wpts}</gpx>"
+    )
+    pts = geo.cargar_waypoints(ruta)
+    assert list(pts.has_z) == [e is not None for e in eles]
+    assert geo.puntos_a_linea(pts).has_z.iloc[0] == con_z
+    assert ("vienen sin elevación" in capsys.readouterr().out) != con_z
