@@ -1,6 +1,6 @@
 # geophis: índice de la API pública
 
-**Versión:** 2.5.0 | todas las funciones de `__all__`
+**Versión:** 2.6.0 | todas las funciones de `__all__`
 
 Índice para buscar por nombre. Cada fila es una línea y el enlace lleva a la entrada completa en `GEOPHIS.md`, donde están la firma, lo que devuelve y la trampa que la rodea. **Este archivo no documenta: apunta.** Cada fila dice solo para qué sirve la función; parámetros, valores devueltos, avisos y fallos van en `GEOPHIS.md`. Si algo de aquí contradice a `GEOPHIS.md`, manda `GEOPHIS.md`.
 
