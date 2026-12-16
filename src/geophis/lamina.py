@@ -22,6 +22,7 @@ Capa de arriba: usa `raster` y vector a la vez, como `zonas`.
 import io
 import math
 import os
+import re
 from importlib.resources import files
 from os import PathLike
 from typing import Any
@@ -77,7 +78,7 @@ def _color(c: Any) -> tuple[int, int, int]:
     """'#rrggbb' o (r, g, b) -> (r, g, b)."""
     if isinstance(c, str):
         h = c.lstrip("#")
-        if len(h) != 6:
+        if not re.fullmatch("[0-9a-fA-F]{6}", h):
             raise ValueError(f"color {c!r}: va como '#rrggbb' o (r, g, b)")
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
     r, g, b = (int(v) for v in c)

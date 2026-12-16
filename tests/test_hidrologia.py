@@ -829,3 +829,8 @@ def test_quemar_cauces_avisa_del_lecho_por_encima_del_terreno(capsys):
     out = capsys.readouterr().out
     assert "3 celda(s) de cauce quedan por ENCIMA del terreno" in out
     assert "x 500,065 y 1,999,945" in out
+
+
+def test_delimitar_cuenca_con_una_linea_falla_en_espanol(valle, gdf):
+    with pytest.raises(ValueError, match="debe ser un punto o una zona"):
+        geo.delimitar_cuenca(valle, gdf(LineString([(0, 0), (1, 1)])), umbral=20)

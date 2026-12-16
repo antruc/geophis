@@ -327,6 +327,10 @@ Cambiar de proyección no cuesta nada, pero cambiar de datum puede: de NAD27 a U
 - **El ancho de los campos del .dbf** se fija reescribiendo la cabecera, porque la librería de escritura no lo expone y la alternativa no instala en Python 3.14 en Windows. El texto cuenta bytes: una letra acentuada ocupa 2.
 - **Ordenar es estable (2.2.0).** Con un solo campo pandas ordena con quicksort, y en un empate cambia el orden de las filas: con 20 puntos y una clave que se repite, el orden salió distinto del del archivo. Antes de `puntos_a_linea` eso mueve los vértices sin aviso. `ordenar_filas` y `cargar_puntos(orden=)` conservan el orden del archivo en los empates, y un campo que mezcla números y texto (una celda de Excel de cada tipo) falla en español en vez de con el error de pandas. Lo destapó Nahual, que tenía su propio `ordenar` por las dos razones.
 
+- **`recortar` conserva el orden de las filas.** `gpd.clip` las devuelve en el del índice espacial: un recorrido GPS recortado y unido con `puntos_a_linea` medía 1 762 m en vez de 194, sin aviso.
+- **Una fecha que empieza por el año se lee año-mes-día.** Con `dayfirst=True` pandas lee `2026-02-03` como 2 de marzo, y en ese orden escribe GDAL las fechas con hora de un .shp. Lo demás sigue con el día primero, también en `calcular_fecha_hora`, que leía `03/02/2026` con el mes primero.
+- **Una clave vacía no une con nada.** pandas une nulo con nulo: cada entidad sin clave tomaba los datos de las filas en blanco de la tabla. Por lo mismo, los puntos sin valor en el `campo` de `puntos_a_linea` se omiten con aviso: unirlos entre sí inventaría una línea.
+
 ### Leer una tabla sin adivinar
 
 - **Una fila con un campo más que el encabezado corría las columnas.** pandas toma entonces la primera como índice: `1,500000,2270000,15` con encabezado `id,este,norte` daba `POINT (2270000 15)` sin aviso. Ahora una coma final de sobra se ignora y un dato de sobra falla.

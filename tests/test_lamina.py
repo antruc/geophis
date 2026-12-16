@@ -189,3 +189,8 @@ def test_panel_constante_no_divide_entre_cero(paleta):
     assert vmin < vmax
     with np.errstate(all="raise"):
         lam._colorear(p, p["datos"], (vmin, vmax))
+
+
+def test_color_mal_escrito_falla_en_espanol():
+    with pytest.raises(ValueError, match="va como '#rrggbb'"):
+        geo.panel_clases(np.ones((2, 2)), TF, UTM, "t", {1: "a"}, {1: "#zzzzzz"})

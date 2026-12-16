@@ -42,7 +42,7 @@ from scipy.ndimage import (
     binary_fill_holes,  # rellena huecos en mascara binaria
 )
 
-from .proyeccion import _a_crs
+from .proyeccion import _a_crs, _nulas
 from .raster import FloatArray, poligonizar, rasterizar, rellenar_nodata
 from ._rutas import _exigir_archivo, _traducir_errores
 from ._salida import _mostrar
@@ -749,7 +749,12 @@ def delimitar_cuenca(
             f"`desague` debe traer UNA geometría (punto o zona), trae {len(desague)}"
         )
     p = _a_crs(desague, grid.crs, "desague")
+    _nulas(p, "desague")
     g0 = p.geometry.iloc[0]
+    if g0.geom_type not in ("Point", "Polygon", "MultiPolygon"):
+        raise ValueError(
+            f"el desagüe debe ser un punto o una zona (polígono); llegó {g0.geom_type}"
+        )
 
     tf_zona = fdir.viewfinder.affine
     acu = np.asarray(acumulacion)

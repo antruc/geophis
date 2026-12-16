@@ -19,6 +19,9 @@ N_MIN = 4  # píxeles que tienen que caber dentro de la UMM
 N_CRUCE = 3  # celdas que tienen que CRUZAR el ancho de la clase para trazarla
 CUANTIL_VACIO = 90.0  # percentil de distancias que define el VACIO (2*q90)
 
+# `vecinos` del spline cuando nadie lo mide. No es convención: sale en `sin_medir`
+VECINOS_DEFAULT = 48
+
 
 def _de_parametros(parametros: dict[str, Any] | None, **valores: Any) -> dict[str, Any]:
     """Lo que quedó en None se toma de `parametros`, el dict de `derivar_parametros`.

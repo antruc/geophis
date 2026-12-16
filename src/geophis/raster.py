@@ -62,6 +62,7 @@ from numpy.linalg import LinAlgError
 from threadpoolctl import threadpool_limits
 
 from .metrologia import (
+    VECINOS_DEFAULT,
     _de_parametros,
     _detectar_equidistancia,
     _pendiente_espuria,
@@ -898,7 +899,7 @@ def _interp_spline(
     pts: FloatArray,
     zs: FloatArray,
     malla: FloatArray,
-    vecinos: int = 48,
+    vecinos: int = VECINOS_DEFAULT,
     suavizado: float = 0.0,
 ) -> FloatArray:
     """Spline de placa delgada (thin-plate) local sobre los `vecinos` más cercanos.

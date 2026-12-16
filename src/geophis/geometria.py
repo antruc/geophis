@@ -87,9 +87,13 @@ def recortar(
     de la máscara solo toca un vértice de un polígono; el flag los descarta y
     conserva solo el tipo original. Sin él, guardar a shapefile (tipo único)
     truena con FeatureError al escribir esas esquirlas.
+
+    Las filas conservan su orden: en una capa de puntos es el de los vértices de
+    `puntos_a_linea`.
     """
     mascara = _alinear(gdf, mascara, "mascara")
-    return gpd.clip(gdf, mascara, keep_geom_type=True)
+    # sin `sort`, clip devuelve las filas en el orden del índice espacial
+    return gpd.clip(gdf, mascara, keep_geom_type=True, sort=True)
 
 
 def disolver(
@@ -454,8 +458,21 @@ def repartir_por_cercania(
     return salida_a, salida_b, fusionar([trozos_a, trozos_b])
 
 
-def _agrupar(gdf: gpd.GeoDataFrame, campo: str) -> list[tuple[Any, gpd.GeoDataFrame]]:
-    """Los grupos de `puntos_a_linea` y `puntos_a_poligono`, en el orden de las filas."""
+def _agrupar(
+    gdf: gpd.GeoDataFrame, campo: str, quien: str
+) -> list[tuple[Any, gpd.GeoDataFrame]]:
+    """Los grupos de `puntos_a_linea` y `puntos_a_poligono`, en el orden de las filas.
+
+    Los puntos sin valor en `campo` quedan fuera, con aviso: no se sabe de qué línea
+    son, y unirlos entre sí inventaría una.
+    """
+    sueltos = int(gdf[campo].isna().sum())
+    if sueltos:
+        print(
+            f"Aviso {quien}: {sueltos} punto(s) sin valor en '{campo}' no entran en "
+            "ningún grupo y se omiten.\n"
+            f"   Haz: llena '{campo}' en esas filas si deben entrar"
+        )
     try:
         return list(gdf.groupby(campo, sort=False))
     except TypeError as e:  # un GeoJSON puede traer una lista en cada fila
@@ -495,7 +512,7 @@ def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDa
         geoms = [_linea(gdf)]
         datos: dict[str, list[Any]] = {}
     else:
-        grupos = _agrupar(gdf, campo)
+        grupos = _agrupar(gdf, campo, "puntos_a_linea")
         geoms = [_linea(sub) for _, sub in grupos]
         datos = {campo: [clave for clave, _ in grupos]}
     return gpd.GeoDataFrame(datos, geometry=geoms, crs=gdf.crs)
@@ -627,7 +644,7 @@ def puntos_a_poligono(
         geoms = [_poligono(gdf, "la capa")]
         datos: dict[str, list[Any]] = {}
     else:
-        grupos = _agrupar(gdf, campo)
+        grupos = _agrupar(gdf, campo, "puntos_a_poligono")
         geoms = [_poligono(sub, f"el grupo {campo} = {clave}") for clave, sub in grupos]
         datos = {campo: [clave for clave, _ in grupos]}
     res = gpd.GeoDataFrame(datos, geometry=geoms, crs=gdf.crs)

@@ -309,6 +309,8 @@ def unir_campo(
     capa (una fila por coincidencia) y es la otra forma de inflar una
     superficie total sin que nada reviente.
 
+    Una fila de la tabla sin clave no se une a nada: se omite, con aviso.
+
     Las columnas que existen en las dos, salvo la clave, entran con el sufijo
     `_tabla` para no pisar las de la capa.
     """
@@ -332,8 +334,17 @@ def unir_campo(
             f"la tabla no tiene la columna '{der}'; columnas: {list(tabla.columns)}"
         )
 
+    # merge une nulo con nulo: cada entidad sin clave se llevaba los datos de las
+    # filas sin clave de la tabla (una fila en blanco de Excel)
+    sin_clave = int(tabla[der].isna().sum())
+    if sin_clave:
+        tabla = tabla[tabla[der].notna()]
+        print(
+            f"Aviso unir_campo: {sin_clave} fila(s) de la tabla sin valor en '{der}' no "
+            "se unen a nada y se omiten"
+        )
     repetidas = int(tabla[der].duplicated().sum())
-    pisadas = sorted((set(gdf.columns) & set(tabla.columns)) - {izq, der})
+    pisadas = sorted((set(gdf.columns) & set(tabla.columns)) - {der})
 
     def _sin_coincidencias(motivo: str) -> ValueError:
         haz = ""
@@ -495,6 +506,27 @@ def _como_lista(campos: str | list[str]) -> list[str]:
     return [campos] if isinstance(campos, str) else list(campos)
 
 
+def _a_fecha(serie: pd.Series, **kw: Any) -> pd.Series:
+    """`serie` a fecha; lo que no se lee queda nulo. `kw` pasa a `pd.to_datetime`.
+
+    Día primero (31/12/2025), salvo lo que empieza por el año: con `dayfirst` pandas
+    lee `2026-02-03` como 2 de marzo, sin avisar, y así escribe un .shp sus fechas.
+    """
+    if pd.api.types.is_datetime64_any_dtype(serie):
+        return pd.to_datetime(serie, **kw)
+    anio = serie.astype(str).str.match(r"\s*\d{4}\D").fillna(False).astype(bool)
+    partes = [
+        pd.to_datetime(serie[cuales], errors="coerce", dayfirst=dia, **kw)
+        for cuales, dia in ((anio, False), (~anio, True))
+        if cuales.any()
+    ]
+    if len(partes) < 2:
+        return partes[0] if partes else pd.to_datetime(serie, **kw)
+    # por posición: el índice puede traer etiquetas repetidas
+    orden = np.argsort(np.r_[np.flatnonzero(anio), np.flatnonzero(~anio)])
+    return pd.concat(partes).iloc[orden]
+
+
 def _convertir(serie: pd.Series, tipo: str) -> pd.Series:
     """`serie` al tipo en español; lo que no convierte queda nulo (lo mira el llamante)."""
     if tipo == "texto":
@@ -519,8 +551,7 @@ def _convertir(serie: pd.Series, tipo: str) -> pd.Series:
         # Int64 con nulos, int64 sin ellos: un NaN no cabe en un entero de numpy
         return num.astype("Int64" if num.isna().any() else "int64")
     if tipo == "fecha":
-        # dia primero: aqui se escribe 31/12/2025
-        return pd.to_datetime(serie, errors="coerce", dayfirst=True)
+        return _a_fecha(serie)
     raise ValueError(f"tipo '{tipo}' no existe; usa uno de {list(_TIPOS)}")
 
 
@@ -738,7 +769,7 @@ def cambiar_tipo(
       Si la clave los lleva: `calcular_campo(capa, 'ID', lambda f:
       str(f.ID).zfill(3))`.
 
-    'fecha' lee día primero (31/12/2025). Un .shp guarda la fecha sin hora.
+    'fecha' lee día primero (31/12/2025), o año primero (2025-12-31). Un .shp guarda la fecha sin hora.
 
         capa = geo.cambiar_tipo(capa, "ID", "texto")
     """
@@ -815,7 +846,8 @@ def calcular_fecha_hora(
     El GPS guarda la hora en UTC (`2026-09-24T16:09:47Z`): leída tal cual, un
     punto de las 19:00 en campo sale con fecha del día siguiente. `utc_offset`
     como en `cargar_tracks` (-6 = centro de México, sin horario de verano desde
-    2022). Un tiempo sin zona se toma como UTC.
+    2022). Un tiempo sin zona se toma como UTC. Se lee día primero (31/12/2025), o
+    año primero (2025-12-31), como en `cambiar_tipo`.
 
     `FECHA` es fecha (en .xlsx, `exportar_tabla` la escribe DD/MM/AAAA);
     `HORA_LOCAL` es texto HH:MM:SS, que ordena bien como texto.
@@ -825,7 +857,7 @@ def calcular_fecha_hora(
     """
     _exigir_campos(gdf, [campo])
     original = gdf[campo]
-    utc = pd.to_datetime(original, utc=True, errors="coerce", format="mixed")
+    utc = _a_fecha(original, utc=True, format="mixed")
     perdidos = original.notna() & utc.isna()
     if perdidos.any():
         muestra = list(original[perdidos].unique()[:5])

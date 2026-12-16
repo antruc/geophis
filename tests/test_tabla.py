@@ -9,7 +9,7 @@ import geopandas as gpd
 import pandas as pd
 import pyproj
 import pytest
-from shapely.geometry import Point, Polygon, box
+from shapely.geometry import MultiPoint, Point, Polygon, box
 
 import geophis as geo
 
@@ -485,3 +485,47 @@ def test_estadisticas_que_no_aplican_fallan_en_espanol(capa, por, campos, mensaj
         geo.estadisticas_de_resumen(g, por=por, campos=campos)
     vale = geo.estadisticas_de_resumen(g, por=por, campos={"k": ["count", "max"]})
     assert vale["k_count"].iloc[0] == 2 and vale["k_max"].iloc[0] == "7"
+
+
+@pytest.mark.parametrize(
+    "textos, dias",
+    [
+        (["2026-02-03", "2026-02-21"], [3, 21]),  # con dayfirst, el 3 era 2 de marzo
+        (["2026/02/03 00:00:00", None], [3, None]),  # como sale de un .shp
+        (["03/02/2026", "21/02/2026"], [3, 21]),
+        (["21/02/2026", "2026-02-03"], [21, 3]),  # de los dos modos, en su orden
+    ],
+)
+def test_fecha_con_el_anio_o_el_dia_primero(gdf, cuadrado, textos, dias):
+    g = gdf(*[cuadrado()] * 2, time=textos)
+    g.index = [5, 5]  # etiquetas repetidas, como tras un concat
+    fechas = geo.cambiar_tipo(g, "time", "fecha")["time"]
+    locales = geo.calcular_fecha_hora(g, utc_offset=0)["FECHA"]
+    for serie in (fechas, locales):
+        assert [None if pd.isna(f) else (f.month, f.day) for f in serie] == [
+            d and (2, d) for d in dias
+        ]
+
+
+@pytest.mark.parametrize("como", ["left", "inner", "right", "outer"])
+def test_unir_campo_no_une_claves_vacias(gdf, cuadrado, capsys, como):
+    g = gdf(*[cuadrado()] * 3, K=["a", None, None])
+    tabla = pd.DataFrame({"K": ["a", None], "v": [1, 99]})
+    r = geo.unir_campo(g, tabla, "K", como=como)
+    assert r["v"].dropna().tolist() == [1]
+    assert "1 fila(s) de la tabla sin valor en 'K'" in capsys.readouterr().out
+
+
+def test_unir_campo_avisa_si_la_tabla_trae_la_clave_de_la_capa(gdf, cuadrado, capsys):
+    tabla = pd.DataFrame({"B": ["x"], "A": [7]})
+    r = geo.unir_campo(gdf(cuadrado(), A=["x"]), tabla, ("A", "B"))
+    assert r["A_tabla"].tolist() == [7]
+    assert "'_tabla': ['A']" in capsys.readouterr().out
+
+
+def test_guardar_tabla_conserva_el_multipunto_vacio(gdf, tmp_path):
+    g = gdf(MultiPoint([(0, 0), (1, 1)]), MultiPoint([]), n=[1, 2])
+    geo.guardar(g, tmp_path / "p.csv")
+    r = pd.read_csv(tmp_path / "p.csv")
+    assert r["n"].tolist() == [1, 1, 2] and r["X"].isna().tolist() == [False, False, True]
+    assert g.geometry.iloc[1].is_empty  # la entrada no cambia

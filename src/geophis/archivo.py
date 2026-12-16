@@ -1008,9 +1008,9 @@ def comprobar_nombres_shp(gdf: gpd.GeoDataFrame) -> dict[str, str]:
                 f"{len(cols[0])} caracteres: se corta a '{cols[0][:_LARGO_CAMPO_SHP]}'"
             )
     for col in columnas:
-        if col not in problemas and _nombre_campo(col, "SHP") != col:
+        if col not in problemas and _nombre_campo(col) != col:
             problemas[col] = (
-                f"ArcGIS no admite el nombre: se guarda como '{_nombre_campo(col, 'SHP')}'"
+                f"ArcGIS no admite el nombre: se guarda como '{_nombre_campo(col)}'"
             )
 
     if _mostrar() and problemas:
@@ -1272,7 +1272,7 @@ def guardar(
         anchos = {**_decimales_dbf(gdf), **(anchos or {})}  # lo pedido manda
     if ext == ".shp" or anchos:
         posiciones = _validar_anchos(gdf, anchos or {}, ext)
-        gdf = _sanear_campos(gdf, "SHP")  # después: `anchos` usa los nombres de antes
+        gdf = _sanear_campos(gdf)  # después: `anchos` usa los nombres de antes
         # aparte también si un valor no cabe: la ruta no queda con los anchos
         # por defecto
         with _escribir_aparte(ruta) as tmp:
@@ -1389,6 +1389,9 @@ def _guardar_tabla(
         if "MultiPoint" in tipos:
             # `explode` (separar_multipartes) tira las filas sin geometría: se
             # parten solo las otras y el índice devuelve cada fila a su sitio
+            # un multipunto vacío tampoco tiene coordenada: nulo, como las demás
+            gdf = gdf.copy()
+            gdf.loc[gdf.geometry.is_empty, gdf.geometry.name] = None
             con = gdf.geometry.notna()
             gdf = pd.concat([gdf[con].explode(index_parts=False), gdf[~con]])
             gdf = gdf.sort_index(kind="stable").reset_index(drop=True)
@@ -2481,27 +2484,17 @@ def cargar_tracks(ruta: str | PathLike[str], utc_offset: int = -6) -> gpd.GeoDat
     return salida
 
 
-# Por formato: caracteres admitidos ademas de letras y digitos, primer
-# caracter valido y prefijo si no lo es, y por que.
-_REGLAS_CAMPO = {
-    # ArcGIS rechaza espacios, guiones, paréntesis y un primer caracter que no
-    # sea letra
-    "SHP": ("_", "[A-Za-z]", "C_", "ArcGIS solo admite letras, dígitos y _"),
-}
-
-
-def _nombre_campo(col: Any, formato: str) -> str:
-    """`col` en ASCII y con los caracteres que admite `formato`."""
-    extra, primero, prefijo, _ = _REGLAS_CAMPO[formato]
+def _nombre_campo(col: Any) -> str:
+    """`col` como lo admite ArcGIS en un .shp: ASCII, letras, dígitos y `_`, y letra al inicio."""
     ascii_ = unicodedata.normalize("NFKD", str(col)).encode("ascii", "ignore").decode()
-    nuevo = re.sub(rf"[^A-Za-z0-9{re.escape(extra)}]+", "_", ascii_).strip("_") or "campo"
-    return nuevo if re.match(primero, nuevo) else prefijo + nuevo
+    nuevo = re.sub(r"[^A-Za-z0-9_]+", "_", ascii_).strip("_") or "campo"
+    return nuevo if re.match("[A-Za-z]", nuevo) else "C_" + nuevo
 
 
-def _sanear_campos(gdf: gpd.GeoDataFrame, formato: str) -> gpd.GeoDataFrame:
-    """Renombra los campos que `formato` no admite, con aviso.
+def _sanear_campos(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Renombra los campos que un .shp no admite, con aviso.
 
-    Se pasa a ASCII: qué acepta cada GPS o cada ArcGIS fuera de ASCII no está
+    Se pasa a ASCII: qué acepta cada ArcGIS fuera de ASCII no está
     documentado. Un nombre que choca con otro lleva sufijo `_2`, `_3`...
     """
     usados = {str(c) for c in gdf.columns}
@@ -2509,7 +2502,7 @@ def _sanear_campos(gdf: gpd.GeoDataFrame, formato: str) -> gpd.GeoDataFrame:
     for col in gdf.columns:
         if col == gdf.geometry.name:
             continue
-        nuevo = _nombre_campo(col, formato)
+        nuevo = _nombre_campo(col)
         if nuevo == col:
             continue
         base, k = nuevo, 2
@@ -2520,7 +2513,7 @@ def _sanear_campos(gdf: gpd.GeoDataFrame, formato: str) -> gpd.GeoDataFrame:
     if not cambios:
         return gdf
     print(
-        f"Aviso guardar: {formato}: campos renombrados ({_REGLAS_CAMPO[formato][3]}): "
+        "Aviso guardar: SHP: campos renombrados (ArcGIS solo admite letras, dígitos y _): "
         + ", ".join(f"'{a}' -> '{b}'" for a, b in cambios.items())
     )
     return gdf.rename(columns=cambios)

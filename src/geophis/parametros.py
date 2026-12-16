@@ -61,6 +61,7 @@ from .metrologia import (
     LADO_MM,
     N_CRUCE,
     N_MIN,
+    VECINOS_DEFAULT,
     _detectar_equidistancia,
     _p_max,
     _pendiente_espuria,
@@ -72,11 +73,6 @@ from .proyeccion import _exigir_proyectado
 from ._salida import _callado, _mostrar
 
 FUENTES = ("declarado", "medido", "derivado", "convencion", "default")
-
-# `vecinos` de la RBF cuando nadie lo mide. Es el de `_interp_spline`, repetido
-# aquí a proposito: este modulo tiene que poder decir "esto es un default" sin
-# importar la funcion que lo aplica.
-VECINOS_DEFAULT = 48
 
 # Factor `h del spline / techo de trazado` a partir del cual los rangos bajos
 # salen de `metodo="malla"` y no del spline (src/geophis/GEOPHIS.md, receta P3). OJO: sale de UN SOLO predio real, el unico de factor alto

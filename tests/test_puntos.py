@@ -3,7 +3,7 @@
 import geopandas as gpd
 import pandas as pd
 import pytest
-from shapely.geometry import LineString
+from shapely.geometry import LineString, box
 
 import geophis as geo
 
@@ -248,3 +248,26 @@ def test_cargar_puntos_acepta_crs_como_texto(tmp_path):
     pd.DataFrame(_ESQUINAS).to_csv(ruta, index=False)
     gdf = geo.cargar_puntos(ruta, epsg=f"EPSG:{UTM}")
     assert gdf.crs.to_epsg() == UTM
+
+
+def test_recortar_conserva_el_orden_de_los_puntos():
+    # clip sin `sort` las devuelve en el orden del índice espacial, y la línea que
+    # se une después salía cruzada
+    pts = gpd.GeoDataFrame(
+        {"SEC": range(200)},
+        geometry=gpd.points_from_xy(range(200), [i % 7 for i in range(200)]),
+        crs=UTM,
+    )
+    zona = gpd.GeoDataFrame(geometry=[box(19.5, -5, 180.5, 50)], crs=UTM)
+    assert list(geo.recortar(pts, zona)["SEC"]) == list(range(20, 181))
+
+
+@pytest.mark.parametrize("unir", [geo.puntos_a_linea, geo.puntos_a_poligono])
+def test_puntos_sin_valor_en_el_campo_avisan(unir, capsys):
+    g = gpd.GeoDataFrame(
+        pd.concat([_pts(L=["a"] * 4), _pts(L=[None] * 4)], ignore_index=True)
+    )
+    assert list(unir(g, "L")["L"]) == ["a"]
+    assert (
+        f"Aviso {unir.__name__}: 4 punto(s) sin valor en 'L'" in capsys.readouterr().out
+    )
