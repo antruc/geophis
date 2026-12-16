@@ -304,3 +304,10 @@ def test_vertices_de_una_capa_con_y_sin_elevacion():
         crs=UTM,
     )
     assert list(geo.vertices_a_puntos(g).has_z) == [True, True, False, False]
+
+
+@pytest.mark.parametrize("unir", [geo.puntos_a_linea, geo.puntos_a_poligono])
+def test_ningun_punto_con_valor_en_el_campo_falla(unir):
+    # salía una capa vacía, y una interfaz la daba por buena
+    with pytest.raises(ValueError, match=f"{unir.__name__}: ningún punto tiene valor"):
+        unir(_pts(L=[None] * 4), "L")

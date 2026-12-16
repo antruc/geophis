@@ -464,9 +464,15 @@ def _agrupar(
     """Los grupos de `puntos_a_linea` y `puntos_a_poligono`, en el orden de las filas.
 
     Los puntos sin valor en `campo` quedan fuera, con aviso: no se sabe de qué línea
-    son, y unirlos entre sí inventaría una.
+    son, y unirlos entre sí inventaría una. Si no queda ninguno, falla: saldría una
+    capa vacía.
     """
     sueltos = int(gdf[campo].isna().sum())
+    if sueltos == len(gdf):
+        raise ValueError(
+            f"ningún punto tiene valor en el campo '{campo}' y no hay grupos que unir: "
+            "elige otro campo, o une todos los puntos sin agrupar"
+        )
     if sueltos:
         print(
             f"Aviso {quien}: {sueltos} punto(s) sin valor en '{campo}' no entran en "
