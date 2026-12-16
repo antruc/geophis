@@ -3,7 +3,7 @@
 import geopandas as gpd
 import pandas as pd
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
 import geophis as geo
 
@@ -500,3 +500,17 @@ def test_shp_nombres_arcgis_y_texto_largo(tmp_path, capsys):
     # con anchos= los nombres de `anchos` son los de antes
     geo.guardar(capa, tmp_path / "q.shp", anchos={"SUP (ha)": (8, 2)})
     assert "SUP_ha" in geo.cargar(tmp_path / "q.shp").columns
+
+
+@pytest.mark.parametrize("campo, vale", [("cota", True), ("ELEV", True), ("ID", False)])
+def test_detectar_cota_curvas_cada_metro_solo_por_el_nombre(campo, vale):
+    curvas = gpd.GeoDataFrame(
+        {campo: range(100, 120)},
+        geometry=[LineString([(0, i), (9, i)]) for i in range(20)],
+        crs=32613,
+    )
+    if vale:
+        assert geo.detectar_cota(curvas) == (campo, 1)
+    else:
+        with pytest.raises(ValueError, match="parece un índice"):
+            geo.detectar_cota(curvas)

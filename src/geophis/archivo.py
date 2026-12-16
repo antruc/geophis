@@ -1450,7 +1450,11 @@ def _a_esquema_gpx(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             f"se descartan {fuera}.\n"
             "   Haz: guarda en .gpkg o .kml si esos campos importan"
         )
-    return gdf.drop(columns=fuera).rename(columns=nuevos)
+    salida = gdf.drop(columns=fuera).rename(columns=nuevos)
+    # GDAL no pasa la Z de un waypoint a <ele>; la de un track sí
+    if tipo == "wpt" and "ele" not in salida.columns and gdf.has_z.any():
+        salida["ele"] = gdf.geometry.z
+    return salida
 
 
 # Motivos de shapely.is_valid_reason (GEOS, en inglés) en español.
@@ -2648,6 +2652,10 @@ def detectar_utm(gdf: gpd.GeoDataFrame) -> int:
     return epsg
 
 
+# Nombres de una columna de cota, también los que ponen GDAL y ArcGIS
+_NOMBRE_COTA = re.compile(r"cota|elev|altitud|contour|^z$", re.IGNORECASE)
+
+
 def detectar_cota(
     curvas: gpd.GeoDataFrame, regularidad_min: float = 0.9
 ) -> tuple[str, float]:
@@ -2660,7 +2668,8 @@ def detectar_cota(
     multiparte por nivel trae exactamente una fila por cota, así que "más de
     la mitad de valores son únicos = es un ID" descarta justo la columna
     buena. La escalera es el discriminador; lo único que se rechaza a ojo es
-    una corrida de enteros consecutivos, que ninguna capa de curvas es.
+    una corrida de enteros consecutivos (un índice, o los códigos 1, 2, 3), salvo
+    que el nombre diga que es la cota: así son las curvas cada 1 m.
 
     Múltiplo, no igual. Un nivel que falta en un tramo llano deja un hueco de
     `2·paso` y sigue siendo escalera, así que probar `hueco == paso` falla en
@@ -2706,13 +2715,14 @@ def detectar_cota(
             continue
         d = np.round(np.diff(v), 3)
         d = d[d > 0]
-        if np.allclose(d, 1.0):
+        if np.allclose(d, 1.0) and not _NOMBRE_COTA.search(str(col)):
             filas.append(
                 (
                     col,
                     0.0,
                     1.0,
-                    f"{len(v)} enteros consecutivos: es un indice, no una medida",
+                    f"{len(v)} enteros consecutivos: parece un índice. Si son curvas cada "
+                    "1 m, llama 'cota' a la columna",
                 )
             )
             continue

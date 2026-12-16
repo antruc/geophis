@@ -4,7 +4,9 @@ Los GPX se generan al vuelo con el mismo esquema que exporta el Garmin,
 para no tener que mantener archivos GPS reales en el repo.
 """
 
+import geopandas as gpd
 import pytest
+from shapely.geometry import Point
 
 import geophis as geo
 
@@ -377,3 +379,10 @@ def test_error_de_capa_desconocido_sale_en_espanol():
     with pytest.raises(ValueError, match="GDAL no pudo con 'x.gpx': algo raro"):
         with _traducir_errores("x.gpx"):
             raise FeatureError("algo raro")
+
+
+def test_la_elevacion_de_los_puntos_va_a_ele(tmp_path):
+    g = gpd.GeoDataFrame(geometry=[Point(-104, 20, 5), Point(-104, 21)], crs=4326)
+    geo.guardar(g, tmp_path / "p.gpx")
+    elevacion = geo.cargar_waypoints(tmp_path / "p.gpx")["ELEVATION"]
+    assert elevacion.iloc[0] == 5 and elevacion.isna().iloc[1]

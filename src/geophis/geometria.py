@@ -482,6 +482,27 @@ def _agrupar(
         ) from e
 
 
+def _con_elevacion_completa(gdf: gpd.GeoDataFrame, quien: str) -> gpd.GeoDataFrame:
+    """`gdf` con su elevación (Z) solo si la traen TODOS los puntos; si no, en 2D y avisa.
+
+    Mismo criterio que `_linea_gps`: no hay un valor honesto que poner en los demás.
+    """
+    sin_z = np.isnan(shapely.get_z(gdf.geometry.values))
+    if not sin_z.any() or not gdf.has_z.any():
+        return gdf
+    if not sin_z.all():
+        print(
+            f"Aviso {quien}: {int(sin_z.sum())} de {len(gdf)} puntos vienen sin "
+            "elevación: el resultado sale en 2D, sin la de los demás"
+        )
+    return gdf.set_geometry(gdf.geometry.force_2d())
+
+
+def _vertices(gdf: gpd.GeoDataFrame) -> npt.NDArray[np.float64]:
+    """Coordenadas de una capa de puntos, en su orden y con la Z si la traen."""
+    return shapely.get_coordinates(gdf.geometry.values, include_z=bool(gdf.has_z.any()))
+
+
 def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDataFrame:
     """Une los puntos de la capa en una línea, en el orden en que vienen.
 
@@ -490,20 +511,21 @@ def puntos_a_linea(gdf: gpd.GeoDataFrame, campo: str | None = None) -> gpd.GeoDa
     el de las filas: si necesitas otro, `ordenar_filas(gdf, "SECUENCIA")` antes, o
     `cargar_puntos(..., orden=...)` al cargar una tabla.
     Requiere al menos 2 puntos por línea. Los multipuntos se separan en sus
-    puntos, en orden.
+    puntos, en orden. La elevación (Z) se conserva si la traen todos los puntos.
     """
 
     gdf = _multipunto_a_puntos(
         gdf, "puntos_a_linea: los multipuntos se separan en puntos sueltos"
     )
     _exigir_puntos(gdf, "gdf", None)
+    gdf = _con_elevacion_completa(gdf, "puntos_a_linea")
     if campo is not None and campo not in gdf.columns:
         raise ValueError(
             f"la capa no tiene el campo '{campo}'; columnas: {list(gdf.columns)}"
         )
 
     def _linea(sub: gpd.GeoDataFrame) -> LineString:
-        coords = [(p.x, p.y) for p in sub.geometry]
+        coords = _vertices(sub)
         if len(coords) < 2:
             raise ValueError("se necesitan al menos 2 puntos para una línea")
         return LineString(coords)
@@ -545,6 +567,7 @@ def puntos_a_poligono(
             grados (KML, GPX) se calcula en el UTM del dato y vuelve a grados.
     Puntos en línea (ancho medio de la envolvente < 1 m) fallan con las tres
     formas: no encierran área y el polígono no se podría guardar.
+    La elevación (Z) se conserva si la traen todos los puntos.
     `lado_max`: solo con "concava". 0 (default) = lo más ajustado que sigue
         siendo una pieza; igual o mayor que la arista más larga = la convexa.
         Es un supuesto que se declara. Se imprime de referencia la rejilla
@@ -562,6 +585,7 @@ def puntos_a_poligono(
         gdf, "puntos_a_poligono: los multipuntos se separan en puntos sueltos"
     )
     _exigir_puntos(gdf, "gdf", None)
+    gdf = _con_elevacion_completa(gdf, "puntos_a_poligono")
     crs_original = None
     if forma == "concava":
         _exigir_crs(gdf, "gdf")
@@ -604,7 +628,7 @@ def puntos_a_poligono(
         if forma == "convexa":
             return envolvente
         if forma == "orden":
-            pol = Polygon([(p.x, p.y) for p in pts])
+            pol = Polygon(_vertices(sub))
             if not pol.is_valid:
                 print(
                     f"Aviso puntos_a_poligono: {que}: el polígono por orden no es válido "
@@ -1760,8 +1784,9 @@ def vertices_a_puntos(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     Columnas nuevas: `PARTE` (1, 2... en multipartes), `ANILLO` (0 = exterior
     o línea, 1+ = huecos) y `VERTICE` (1, 2... en el orden del anillo). En un
     anillo cerrado el último vértice repite al primero y no sale dos veces.
-    No hace falta `separar_multipartes` antes. Las geometrías vacías no dan
-    puntos. Para un punto por ENTIDAD, `entidad_a_punto`.
+    No hace falta `separar_multipartes` antes. Cada punto conserva la elevación
+    (Z) de su vértice. Las geometrías vacías no dan puntos. Para un punto por
+    ENTIDAD, `entidad_a_punto`.
 
     Las columnas de área y longitud de la entidad (`SUP`, `AREA`,
     `PERIMETRO`, `LONGITUD_M`...) NO se copian: repetidas en cada vértice, su
@@ -1769,6 +1794,7 @@ def vertices_a_puntos(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """
     _exigir_crs(gdf, "gdf")
     filas, xy, partes, anillos, vertices = [], [], [], [], []
+    con_z = bool(gdf.has_z.any())
     for pos, g in enumerate(gdf.geometry):
         if g is None or g.is_empty:
             continue
@@ -1778,7 +1804,7 @@ def vertices_a_puntos(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             else:
                 lineas = [parte]
             for a, linea in enumerate(lineas):
-                coords = shapely.get_coordinates(linea)
+                coords = shapely.get_coordinates(linea, include_z=con_z)
                 if len(coords) > 1 and linea.is_closed:
                     coords = coords[:-1]
                 n = len(coords)
@@ -1797,7 +1823,10 @@ def vertices_a_puntos(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     )
     for campo, valores in (("PARTE", partes), ("ANILLO", anillos), ("VERTICE", vertices)):
         atributos[nombre_campo_libre(atributos, campo)] = valores
-    puntos = shapely.points(np.vstack(xy)) if xy else []
+    puntos = shapely.points(np.vstack(xy)) if xy else np.array([])
+    if con_z and len(puntos):  # un vértice sin elevación es un punto 2D, no uno con Z NaN
+        sin_z = np.isnan(shapely.get_z(puntos))
+        puntos[sin_z] = shapely.force_2d(puntos[sin_z])
     return gpd.GeoDataFrame(atributos, geometry=puntos, crs=gdf.crs)
 
 

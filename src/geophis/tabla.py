@@ -348,15 +348,21 @@ def unir_campo(
 
     def _sin_coincidencias(motivo: str) -> ValueError:
         haz = ""
+
+        def a_texto(clave: pd.Series) -> str:
+            # un entero con nulos es decimal, y astype(str) daría '7.0'
+            es_decimal = pd.api.types.is_float_dtype(clave)
+            return ".astype('Int64').astype('string')" if es_decimal else ".astype(str)"
+
         if pd.api.types.is_numeric_dtype(gdf[izq]) and not pd.api.types.is_numeric_dtype(
             tabla[der]
         ):
             textos = tabla[der].dropna().astype(str)
             ceros = textos.str.match(r"0\d").any()
             relleno = f".str.zfill({int(textos.str.len().max())})" if ceros else ""
-            haz = f"\n   Haz: gdf['{izq}'] = gdf['{izq}'].astype(str){relleno}"
+            haz = f"\n   Haz: gdf['{izq}'] = gdf['{izq}']{a_texto(gdf[izq])}{relleno}"
         elif pd.api.types.is_numeric_dtype(tabla[der]):
-            haz = f"\n   Haz: tabla['{der}'] = tabla['{der}'].astype(str)"
+            haz = f"\n   Haz: tabla['{der}'] = tabla['{der}']{a_texto(tabla[der])}"
         return ValueError(
             f"la unión por '{izq}' = '{der}' no casó ninguna fila.\n"
             f"  capa   tipo {gdf[izq].dtype}, ejemplos {list(gdf[izq].head(3))}\n"
@@ -506,6 +512,9 @@ def _como_lista(campos: str | list[str]) -> list[str]:
     return [campos] if isinstance(campos, str) else list(campos)
 
 
+_NULABLE: dict[str, Any] = {"dtype_backend": "numpy_nullable"}
+
+
 def _a_fecha(serie: pd.Series, **kw: Any) -> pd.Series:
     """`serie` a fecha; lo que no se lee queda nulo. `kw` pasa a `pd.to_datetime`.
 
@@ -530,6 +539,12 @@ def _a_fecha(serie: pd.Series, **kw: Any) -> pd.Series:
 def _convertir(serie: pd.Series, tipo: str) -> pd.Series:
     """`serie` al tipo en español; lo que no convierte queda nulo (lo mira el llamante)."""
     if tipo == "texto":
+        # un entero con algún nulo llega como decimal: sin esto, 7 salía '7.0' y ya no
+        # unía con '7'
+        if pd.api.types.is_float_dtype(serie):
+            con_dato = serie.dropna()
+            if np.isfinite(con_dato).all() and (con_dato % 1 == 0).all():
+                serie = serie.astype("Int64")
         # astype(str) escribiria 'nan' y 'None' como texto: el nulo sigue nulo
         return pd.Series(
             [None if pd.isna(v) else str(v) for v in serie],
@@ -539,8 +554,11 @@ def _convertir(serie: pd.Series, tipo: str) -> pd.Series:
     if tipo == "decimal":
         return pd.to_numeric(serie, errors="coerce").astype("float64")
     if tipo == "entero":
-        num = pd.to_numeric(serie, errors="coerce")
-        fraccion = num.notna() & (num != num.round())
+        # con nulos, pandas pasa el texto por decimal y cambia la última cifra de un
+        # ID de 16 o más; los tipos que admiten nulo lo leen como entero
+        exacto = {} if pd.api.types.is_numeric_dtype(serie) else _NULABLE
+        num = pd.to_numeric(serie, errors="coerce", **exacto)
+        fraccion = (num.notna() & (num != num.round())).fillna(False).astype(bool)
         if fraccion.any():
             raise ValueError(
                 f"'{serie.name}' tiene {int(fraccion.sum())} valor(es) con "
@@ -765,7 +783,8 @@ def cambiar_tipo(
     Dos pérdidas que se cortan aquí:
 
     - A 'entero' falla si hay decimales, en vez de truncar 2.7 a 2.
-    - A 'texto' no inventa ceros a la izquierda: `7` queda `'7'`, no `'007'`.
+    - A 'texto' no inventa ceros a la izquierda: `7` queda `'7'`, no `'007'`. Un
+      campo decimal sin ninguna fracción también (`7.0` queda `'7'`).
       Si la clave los lleva: `calcular_campo(capa, 'ID', lambda f:
       str(f.ID).zfill(3))`.
 

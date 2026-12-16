@@ -529,3 +529,25 @@ def test_guardar_tabla_conserva_el_multipunto_vacio(gdf, tmp_path):
     r = pd.read_csv(tmp_path / "p.csv")
     assert r["n"].tolist() == [1, 1, 2] and r["X"].isna().tolist() == [False, False, True]
     assert g.geometry.iloc[1].is_empty  # la entrada no cambia
+
+
+@pytest.mark.parametrize(
+    "valores, tipo, esperado",
+    [
+        ([7.0, None], "texto", ["7", None]),  # entero con un nulo: salía '7.0'
+        ([7.5, 8.0], "texto", ["7.5", "8.0"]),
+        (["9007199254740993", None], "entero", [9007199254740993, None]),  # salía ...992
+    ],
+)
+def test_cambiar_tipo_no_cambia_el_id(gdf, cuadrado, valores, tipo, esperado):
+    r = geo.cambiar_tipo(gdf(*[cuadrado()] * 2, ID=valores), "ID", tipo)["ID"]
+    assert [None if pd.isna(v) else v for v in r] == esperado
+
+
+def test_unir_campo_la_pista_sirve_con_un_entero_con_nulos(gdf, cuadrado):
+    g = gdf(*[cuadrado()] * 2, K=[7.0, None])
+    tabla = pd.DataFrame({"K": ["007"], "v": [1]})
+    with pytest.raises(ValueError) as e:
+        geo.unir_campo(g, tabla, "K")
+    exec(str(e.value).split("Haz: ")[1], {"gdf": g})  # la pista, tal cual
+    assert geo.unir_campo(g, tabla, "K")["v"].iloc[0] == 1

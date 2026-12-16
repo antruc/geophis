@@ -3,7 +3,7 @@
 import geopandas as gpd
 import pandas as pd
 import pytest
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Point, box
 
 import geophis as geo
 
@@ -271,3 +271,36 @@ def test_puntos_sin_valor_en_el_campo_avisan(unir, capsys):
     assert (
         f"Aviso {unir.__name__}: 4 punto(s) sin valor en 'L'" in capsys.readouterr().out
     )
+
+
+def _con_z(*zs):
+    g = _pts()
+    g.geometry = [
+        Point(p.x, p.y) if z is None else Point(p.x, p.y, z)
+        for p, z in zip(g.geometry, zs)
+    ]
+    return g
+
+
+def test_la_elevacion_pasa_de_puntos_a_linea_y_vuelve():
+    linea = geo.puntos_a_linea(_con_z(5, 6, 7, 8))
+    assert [c[2] for c in linea.geometry.iloc[0].coords] == [5, 6, 7, 8]
+    assert list(geo.vertices_a_puntos(linea).geometry.z) == [5, 6, 7, 8]
+    pol = geo.puntos_a_poligono(_con_z(5, 6, 7, 8)).geometry.iloc[0]
+    assert [c[2] for c in pol.exterior.coords] == [5, 6, 7, 8, 5]
+
+
+@pytest.mark.parametrize("unir", [geo.puntos_a_linea, geo.puntos_a_poligono])
+def test_elevacion_a_medias_sale_en_2d_y_avisa(unir, capsys):
+    assert not unir(_con_z(5, None, 7, 8)).has_z.any()
+    assert "1 de 4 puntos vienen sin elevación" in capsys.readouterr().out
+    unir(_pts())
+    assert "elevación" not in capsys.readouterr().out
+
+
+def test_vertices_de_una_capa_con_y_sin_elevacion():
+    g = gpd.GeoDataFrame(
+        geometry=[LineString([(0, 0, 1), (1, 1, 2)]), LineString([(0, 0), (1, 1)])],
+        crs=UTM,
+    )
+    assert list(geo.vertices_a_puntos(g).has_z) == [True, True, False, False]
