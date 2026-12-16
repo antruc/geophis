@@ -771,3 +771,18 @@ def test_xlsx_avisa_de_los_textos_que_corta(tmp_path, gdf, capsys):
     t = pd.read_excel(geo.guardar(g, tmp_path / "t.xlsx"))
     assert len(t["nota"].iloc[0]) == 32_767
     assert "1 texto(s) de 'nota' pasan de 32 767" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cod", ["utf-8", "utf-8-sig", "cp1252"])
+def test_csv_con_wkt_se_lee_en_su_codificacion(tmp_path, cod):
+    """GDAL usaba la del sistema: `PeÃ±a` en Windows, y en Linux fallaba cp1252."""
+    ruta = _tabla(tmp_path, f"año,WKT\nPeña,{_WKT}\n".encode(cod))
+    assert geo.leer_cabecera(ruta)["campos"] == ["año", "WKT"]
+    assert list(geo.cargar(ruta, crs=4326)["año"]) == ["Peña"]
+    assert "año" in list(geo.listar_campos(ruta)["campo"])
+
+
+def test_csv_utf16_con_wkt_dice_como_guardarlo(tmp_path):
+    ruta = _tabla(tmp_path, f"id\tWKT\n1\t{_WKT}\n".encode("utf-16"))
+    with pytest.raises(ValueError, match="está en UTF-16"):
+        geo.cargar(ruta, crs=4326)

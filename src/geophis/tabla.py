@@ -21,7 +21,13 @@ import numpy as np
 import pandas as pd
 from shapely.geometry.base import BaseGeometry
 
-from .archivo import _anchos_dbf, _avisar_medida_obsoleta, _leer_tabla, _ordenar
+from .archivo import (
+    _anchos_dbf,
+    _avisar_medida_obsoleta,
+    _codificacion,
+    _leer_tabla,
+    _ordenar,
+)
 from ._rutas import _exigir_archivo, _traducir_errores
 from .proyeccion import _a_crs, _exigir_crs, _exigir_destino, _exigir_proyectado
 from ._salida import _callado, _mostrar
@@ -534,7 +540,7 @@ def listar_campos(capa: Any) -> pd.DataFrame:
         ruta = str(capa)
         _exigir_archivo(ruta, carpeta_ok=True)
         with _traducir_errores(ruta):
-            capa = gpd.read_file(ruta)
+            capa = gpd.read_file(ruta, **_codificacion(ruta))
     filas = []
     for c in _atributos(capa):
         con_dato = capa[c].dropna()

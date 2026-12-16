@@ -671,3 +671,14 @@ def test_sin_memoria_sale_en_espanol_y_sigue_siendo_memoryerror(monkeypatch):
     with pytest.raises(MemoryError, match=r"^cargar: no hay memoria suficiente") as e:
         geo.cargar("x.gpkg")
     assert "Unable" in str(e.value.original) and "Unable" not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "texto", ["int too big to convert", "Python int too large to convert to C long"]
+)
+def test_entero_grande_sale_igual_en_windows_y_en_linux(texto):
+    from geophis._rutas import _traducir_errores
+
+    with pytest.raises(ValueError, match="enteros de 19 cifras"):
+        with _traducir_errores("x.gpkg"):
+            raise OverflowError(texto)

@@ -295,6 +295,30 @@ def _prj_ajeno(ruta: str | PathLike[str]) -> bool:
     return ext.lower() == ".csv" and os.path.exists(base + ".shp")
 
 
+def _es_utf16(ruta: str | PathLike[str]) -> bool:
+    """True si trae el BOM de UTF-16: el "Texto Unicode" de Excel."""
+    with open(ruta, "rb") as f:
+        return f.read(2) in (b"\xff\xfe", b"\xfe\xff")
+
+
+def _codificacion(ruta: str | PathLike[str]) -> dict[str, str]:
+    """`{"encoding": ...}` para que GDAL lea un .csv; vacío en los demás formatos.
+
+    Sin esto pyogrio usa la del sistema: un CSV en UTF-8 salía en Windows con
+    `PeÃ±a`, sin aviso, y uno de Excel en cp1252 fallaba en Linux. Mismo orden
+    que `_leer_csv`.
+    """
+    if os.path.splitext(str(ruta))[1].lower() != ".csv" or _es_remota(ruta):
+        return {}
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            while f.read(1 << 20):
+                pass
+    except UnicodeDecodeError:
+        return {"encoding": "cp1252"}
+    return {"encoding": "utf-8"}
+
+
 def _leer(
     ruta: str | PathLike[str], capa: str | None = None, bbox: Any = None, crs: Any = None
 ) -> gpd.GeoDataFrame:
@@ -303,13 +327,21 @@ def _leer(
     _exigir_vectorial(ruta)
     if crs is not None:
         _exigir_destino(crs, "crs")
+    codificacion = _codificacion(ruta)
+    if codificacion and _es_utf16(ruta):
+        raise ValueError(
+            f"'{ruta}' está en UTF-16 (\"Texto Unicode\" de Excel) y así solo se lee como "
+            "tabla de puntos: si trae una columna WKT, ábrelo en Excel y guárdalo como "
+            "'CSV UTF-8 (delimitado por comas)'.\n"
+            "   Haz: cargar_puntos(ruta, x=, y=, epsg=), si son puntos"
+        )
     if capa is not None:
         with _traducir_errores(ruta):
             capas = [str(n) for n in gpd.list_layers(ruta)["name"]]
         if capa not in capas:
             raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {capas}")
     with _traducir_avisos(), _traducir_errores(ruta), _libkml_sin_campo_id():
-        gdf = gpd.read_file(ruta, layer=capa, bbox=bbox)
+        gdf = gpd.read_file(ruta, layer=capa, bbox=bbox, **codificacion)
     # la primera capa puede venir vacía (la carpeta raíz de un KML de Gaia). Un GPX
     # no: siempre trae cinco y de elegir se encarga `cargar_gpx`
     if (
@@ -530,9 +562,7 @@ def _leer_csv(ruta: str | PathLike[str], **kw: Any) -> pd.DataFrame:
     (`Peña`, `€`). Una columna con ceros a la izquierda (`007`) queda como
     texto. `kw` pasa a `pd.read_csv`.
     """
-    with open(ruta, "rb") as f:
-        utf16 = f.read(2) in (b"\xff\xfe", b"\xfe\xff")
-    for cod in ("utf-16",) if utf16 else ("utf-8-sig", "cp1252"):
+    for cod in ("utf-16",) if _es_utf16(ruta) else ("utf-8-sig", "cp1252"):
         try:
             with open(ruta, encoding=cod, newline="") as f:
                 cabecera = f.readline()
@@ -2841,7 +2871,12 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
     if ext in _EXT_TABLA | {".xls"}:
         tabla = _cabecera_tabla(ruta)
         con_wkt = any(c.strip().lower() == "wkt" for c in tabla["campos"])
-        if ext != ".csv" or None not in tabla["xy"] or not con_wkt:
+        if (
+            ext != ".csv"
+            or None not in tabla["xy"]
+            or not con_wkt
+            or _es_utf16(ruta)  # GDAL no lo entiende
+        ):
             return _reportar_tabla(ruta, tabla)
         # sin X/Y y con columna WKT es una capa, y así la lee `cargar`: sigue abajo
 
@@ -2865,18 +2900,22 @@ def leer_cabecera(ruta: str | PathLike[str], capa: str | None = None) -> dict[st
         raise ValueError(f"'{ruta}' no tiene la capa '{capa}'; capas: {nombres}")
     with _traducir_avisos(), _traducir_errores(ruta):
         info = read_info(
-            ruta, layer=capa, force_feature_count=True, force_total_bounds=True
+            ruta,
+            layer=capa,
+            force_feature_count=True,
+            force_total_bounds=True,
+            **_codificacion(ruta),
         )
         n = int(info["features"])
         # None = tabla sin columna de geometría; KML o capa mixta dicen "Unknown"
         declarado = info["geometry_type"]
         tipos = {f for f in ("Point", "LineString", "Polygon") if f in (declarado or "")}
         if not tipos and n and declarado is not None:  # el driver no lo declara
-            geoms = read_dataframe(ruta, layer=capa, columns=[])
+            geoms = read_dataframe(ruta, layer=capa, columns=[], **_codificacion(ruta))
             tipos = set(geoms.geom_type.dropna().str.replace("Multi", "", regex=False))
     if ext == ".csv" and not tipos:
-        # ningún WKT válido, sin filas, o un CSV que GDAL no entiende (`sep=;`,
-        # UTF-16): solo queda elegir X e Y
+        # ningún WKT válido, sin filas, o con línea `sep=;`, que GDAL no salta:
+        # solo queda elegir X e Y
         return _reportar_tabla(ruta, tabla)
     campos = [str(c) for c in info["fields"]]
     if ext in (".kml", ".kmz") and n:

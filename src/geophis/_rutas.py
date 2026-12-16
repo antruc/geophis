@@ -47,6 +47,12 @@ _DANADO = (
     "expórtalo o descárgalo de nuevo"
 )
 
+_ENTERO_GRANDE = (
+    "'{ruta}': un campo trae enteros de 19 cifras o más, que no caben en el "
+    "formato: pásalo a texto.\n"
+    "   Haz: cambiar_tipo(gdf, campo, 'texto')"
+)
+
 _LARGA = (
     "la ruta de '{ruta}' es demasiado larga para Windows (260 caracteres al "
     "leer, unos 250 al guardar): usa una carpeta más corta, p. ej. C:\\SIG"
@@ -131,12 +137,9 @@ _ERRORES_ES = {
         "p. ej.): pásalo a texto o a número.\n"
         "   Haz: cambiar_tipo(gdf, campo, 'texto')",
     ),
-    "int too big to convert": (
-        ValueError,
-        "'{ruta}': un campo trae enteros de 19 cifras o más, que no caben en el "
-        "formato: pásalo a texto.\n"
-        "   Haz: cambiar_tipo(gdf, campo, 'texto')",
-    ),
+    "int too big to convert": (ValueError, _ENTERO_GRANDE),
+    # el mismo error de Python en Linux, donde el entero de C mide distinto
+    "int too large to convert": (ValueError, _ENTERO_GRANDE),
     "cannot contain duplicated column names": (
         ValueError,
         "'{ruta}': la capa tiene dos campos con el mismo nombre: cámbiale el nombre "
