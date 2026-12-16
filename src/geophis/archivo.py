@@ -383,7 +383,10 @@ def _leer(
                 f"'{ruta}' ya trae CRS {_crs_corto(gdf.crs)} y se pidió crs={crs}; "
                 "crs= asigna, no reproyecta: usa reproyectar después de cargar"
             )
+        asignado = gdf.crs is None
         gdf = gdf.set_crs(crs, allow_override=True)
+        if asignado:
+            _avisar_unidades(gdf, f"cargar: '{ruta}'")
     elif gdf.crs is None:
         raise ValueError(
             f"'{ruta}' no trae CRS (un DXF nunca lo trae, un .shp sin .prj "
@@ -391,6 +394,30 @@ def _leer(
             "   Haz: cargar(ruta, crs=32613)"
         )
     return gdf
+
+
+def _en_grados(gdf: gpd.GeoDataFrame) -> bool | None:
+    """True si las coordenadas caben en lon/lat; None si no hay ninguna."""
+    x0, y0, x1, y1 = gdf.total_bounds
+    if not np.isfinite([x0, y0, x1, y1]).all():
+        return None
+    return bool(max(abs(x0), abs(x1)) <= 180 and max(abs(y0), abs(y1)) <= 90)
+
+
+def _avisar_unidades(gdf: gpd.GeoDataFrame, quien: str) -> None:
+    """Avisa si el CRS recién asignado está en grados y las coordenadas no, o al revés.
+
+    ponytail: solo mira el rango, como `leer_cabecera`. Aviso y no error: una malla
+    local en metros junto al origen también cabe en el rango de grados.
+    """
+    en_grados = _en_grados(gdf)
+    if en_grados is None or en_grados == gdf.crs.is_geographic:
+        return
+    print(
+        f"Aviso {quien}: las coordenadas {'parecen' if en_grados else 'no parecen'} estar "
+        f"en grados y {_crs_corto(gdf.crs)} {'no lo está' if en_grados else 'sí lo está'}: "
+        "la capa puede caer en otro lugar. Revisa el CRS que pediste"
+    )
 
 
 def _familias(gdf: gpd.GeoDataFrame) -> pd.Series:
@@ -840,6 +867,7 @@ def cargar_puntos(
             f"'{x}' o '{y}': quedan con geometría nula.\n"
             "   Haz: limpiar_vacias(gdf) para quitarlas"
         )
+    _avisar_unidades(gdf, f"cargar_puntos: '{ruta}'")
     if _mostrar():
         print(f"cargar_puntos: '{ruta}' {len(gdf)} puntos | CRS: {_crs_corto(gdf.crs)}")
     if len(gdf) == 0:
@@ -1808,7 +1836,7 @@ def exportar_tabla(
     return ruta
 
 
-def _escribir_xlsx(tabla: pd.DataFrame, ruta: str | PathLike[str], hoja: str) -> None:
+def _escribir_xlsx(tabla: pd.DataFrame, ruta: str, hoja: str) -> None:
     """`tabla` a .xlsx con encabezado fijo, anchos por contenido y fechas DD/MM/AAAA."""
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE  # ya es dependencia
     from openpyxl.utils import get_column_letter
@@ -1842,7 +1870,9 @@ def _escribir_xlsx(tabla: pd.DataFrame, ruta: str | PathLike[str], hoja: str) ->
             f"la tabla tiene {len(tabla)} filas y {len(tabla.columns)} campos, y en una "
             "hoja de Excel caben 1 048 575 filas y 16 384 campos: guárdala en .csv"
         )
-    with pd.ExcelWriter(ruta, engine="openpyxl") as libro:
+    # en minúsculas: pandas rechaza `.XLSX`. El nombre pedido vuelve al final
+    minusculas = os.path.splitext(ruta)[0] + ".xlsx"
+    with pd.ExcelWriter(minusculas, engine="openpyxl") as libro:
         tabla.to_excel(libro, index=False, sheet_name=hoja, freeze_panes=(1, 0))
         ws = libro.sheets[hoja]
         for i, col in enumerate(tabla.columns, start=1):
@@ -1864,6 +1894,7 @@ def _escribir_xlsx(tabla: pd.DataFrame, ruta: str | PathLike[str], hoja: str) ->
             # ponytail: tope de 60 para que un campo de notas no tape la hoja
             ancho = min(max(len(str(col)), int(largo)) + 2, 60)
             ws.column_dimensions[get_column_letter(i)].width = ancho
+    os.replace(minusculas, ruta)
 
 
 def convertir(
@@ -2158,11 +2189,9 @@ def _exigir_mismas_unidades(
     """
     grados, metros = [], []
     for c, g in partes.items():
-        x0, y0, x1, y1 = g.total_bounds
-        if not np.isfinite([x0, y0, x1, y1]).all():  # sin geometrías
-            continue
-        en_grados = max(abs(x0), abs(x1)) <= 180 and max(abs(y0), abs(y1)) <= 90
-        (grados if en_grados else metros).append(c)
+        en_grados = _en_grados(g)
+        if en_grados is not None:
+            (grados if en_grados else metros).append(c)
     if grados and metros:
         raise ValueError(
             f"'{ruta}' trae capas sin CRS en unidades distintas: {grados} parecen estar "

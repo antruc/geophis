@@ -373,6 +373,7 @@ Un GPX de Gaia GPS con 1 waypoint y 1000 tracks se convertía a un .shp de 1 pun
 - **Si `convertir_todo` falla a la mitad, el error nombra los archivos ya escritos.** No se borran: pudieron reemplazar a otros anteriores, que ya no se recuperan.
 - **`crs` va solo a las capas que no traen el suyo.** Con una capa en la zona 13 y otra sin CRS de la zona 14 no había valor que sirviera. Si todas lo traen, un `crs` distinto sigue siendo un error.
 - **Capas sin CRS, unas en grados y otras en metros: error y no aviso.** A todas les tocaba el mismo `crs`, y un punto en (-104, 20) salía en (-109.49, 0.0002) sin decir nada. Se mira el rango, como en `leer_cabecera`; dos zonas UTM no se distinguen así.
+- **Un `crs` que no encaja con las coordenadas avisa, en `cargar` y `cargar_puntos`.** Asignar UTM a un punto en (-104, 20) lo mandaba a (-109.49, 0.0002) sin decir nada. Es aviso y no error: una malla local en metros junto al origen también cabe en el rango de grados.
 - **Las capas de un GPX se cuentan en una pasada de `ElementTree`.** GDAL interpreta el archivo entero en cada apertura y contar pedía cuatro. Si el archivo está dañado, no es un GPX o es remoto, cuenta GDAL.
 - **El contorno se calcula solo a los polígonos.** Con `boundary` a toda la capa, una línea cerrada quedaba vacía y se perdía.
 - **Un .shp con tipos mezclados falla antes de escribir.** GDAL solo fallaba según el orden: con una línea primero, escribía los polígonos como su contorno sin decir nada.

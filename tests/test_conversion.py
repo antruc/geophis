@@ -391,6 +391,35 @@ def test_convertir_todo_crs_distinto_falla_si_todas_lo_traen(tmp_path):
         geo.convertir_todo(gpkg, tmp_path / "v.shp", crs=32614)
 
 
+@pytest.mark.filterwarnings("ignore:'crs' was not provided")
+@pytest.mark.parametrize(
+    "x, y, crs, aviso",
+    [
+        (-104, 20, 32613, "parecen estar en grados y EPSG:32613 no lo está"),
+        (600000, 2200000, 4326, "no parecen estar en grados y EPSG:4326 sí lo está"),
+        (-104, 20, 4326, None),
+        (600000, 2200000, 32613, None),
+    ],
+)
+def test_crs_que_no_encaja_con_las_coordenadas_avisa(tmp_path, capsys, x, y, crs, aviso):
+    utm = (600000, 2200000, 32613)
+    una = _capas_gpkg(tmp_path / "una.gpkg", sin=(x, y, None))
+    dos = _capas_gpkg(tmp_path / "dos.gpkg", con=utm, sin=(x, y, None))
+    csv = tmp_path / "p.csv"
+    csv.write_text(f"x,y\n{x},{y}\n", encoding="utf-8")
+    capsys.readouterr()
+    for leer in (
+        lambda: geo.cargar(una, crs=crs),
+        lambda: geo.convertir(una, tmp_path / "s.gpkg", crs=crs),
+        lambda: geo.convertir_todo(dos, tmp_path / "t.gpkg", crs=crs),
+        lambda: geo.cargar_puntos(csv, epsg=crs),
+    ):
+        leer()
+        salida = capsys.readouterr().out
+        assert salida.count("estar en grados") == (aviso is not None)
+        assert aviso is None or f"las coordenadas {aviso}" in salida
+
+
 def test_shp_no_convierte_poligonos_en_lineas(tmp_path, gdf, cuadrado):
     # con la línea primero, GDAL escribía el polígono como su contorno, sin error
     with pytest.raises(ValueError, match="mezcla.*LineString.*Polygon"):

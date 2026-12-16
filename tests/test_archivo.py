@@ -1,6 +1,7 @@
 """Tests de geophis.archivo (round-trip en disco)."""
 
 import geopandas as gpd
+import pandas as pd
 import pytest
 from shapely.geometry import Point
 
@@ -382,6 +383,13 @@ def test_guardar_kml_avisa_cambio_de_datum(tmp_path, capsys):
             assert "Aviso guardar: capa: el cambio de datum" in sale and "12 m" in sale
         else:
             assert "Aviso" not in sale
+
+
+def test_exportar_tabla_xlsx_en_mayusculas(tmp_path):
+    for n in (1, 2):  # la segunda reemplaza a la primera
+        geo.exportar_tabla(pd.DataFrame({"a": [n]}), tmp_path / "x.XLSX")
+        assert [p.name for p in tmp_path.iterdir()] == ["x.XLSX"]
+        assert list(pd.read_excel(tmp_path / "x.XLSX")["a"]) == [n]
 
 
 def test_exportar_tabla_xlsx_columna_toda_nula(tmp_path):
