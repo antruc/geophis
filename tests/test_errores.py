@@ -4,6 +4,7 @@ import errno
 import os
 import pkgutil
 import re
+import subprocess
 import traceback
 
 import geopandas as gpd
@@ -495,6 +496,61 @@ def test_juego_respeta_mayusculas_en_linux(monkeypatch, tmp_path):
         "rios.TFW",
         "rios.tif.aux.xml",
     ]
+
+
+@pytest.fixture
+def carpeta_linux(tmp_path):
+    """Carpeta que distingue mayúsculas: en Linux cualquiera, en Windows hay que pedirla."""
+    carpeta = tmp_path / "linux"
+    carpeta.mkdir()
+    if os.name == "nt":
+        orden = ["fsutil", "file", "setCaseSensitiveInfo", str(carpeta), "enable"]
+        subprocess.run(orden, capture_output=True, check=False)
+    (carpeta / "a").touch()
+    if (carpeta / "A").exists():
+        pytest.skip("este disco no distingue mayúsculas")
+    (carpeta / "a").unlink()
+    return carpeta
+
+
+@pytest.mark.parametrize("funcion", [geo.convertir, geo.convertir_todo])
+@pytest.mark.parametrize("ext", ["kml", "gpkg", "geojson"])
+def test_convertir_a_la_misma_extension_no_borra_la_entrada(carpeta_linux, funcion, ext):
+    entrada = carpeta_linux / f"x.{ext.upper()}"
+    _guardar(1, entrada)
+    antes = entrada.read_bytes()
+    for _ in range(2):  # la segunda reemplaza la salida anterior
+        funcion(entrada, carpeta_linux / f"x.{ext}")
+        assert sorted(os.listdir(carpeta_linux)) == [entrada.name, f"x.{ext}"]
+        assert entrada.read_bytes() == antes
+
+
+def test_shp_en_mayusculas_al_lado_falla_sin_tocarlo(carpeta_linux):
+    _guardar(1, carpeta_linux / "x.shp")
+    for nombre in os.listdir(carpeta_linux):  # como los entrega un programa viejo
+        (carpeta_linux / nombre).rename(carpeta_linux / f"x{nombre[1:].upper()}")
+    antes = _contenido(carpeta_linux)
+    with pytest.raises(FileExistsError, match=r"^convertir: ya existe 'x\.SHP'"):
+        geo.convertir(carpeta_linux / "x.SHP", carpeta_linux / "x.shp")
+    assert _contenido(carpeta_linux) == antes
+
+
+def test_guardar_dos_veces_con_extension_en_mayusculas(carpeta_linux):
+    # GDAL escribe x.shp aunque se pida x.SHP: no es la capa de otro
+    for n in (1, 2):
+        _guardar(n, carpeta_linux / "x.SHP")
+    assert list(geo.cargar(carpeta_linux / "x.shp")["id"]) == [2]
+
+
+def test_extension_en_mayusculas_se_reemplaza_si_el_disco_no_distingue(tmp_path):
+    (tmp_path / "a").touch()
+    if not (tmp_path / "A").exists():
+        pytest.skip("este disco distingue mayúsculas")
+    (tmp_path / "a").unlink()
+    _guardar(1, tmp_path / "x.SHP")
+    (tmp_path / "x.shp").rename(tmp_path / "x.SHP")
+    _guardar(2, tmp_path / "x.shp")
+    assert list(geo.cargar(tmp_path / "x.shp")["id"]) == [2]
 
 
 def test_gpkg_con_wal_al_lado_no_se_toca(tmp_path):

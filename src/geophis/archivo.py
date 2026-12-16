@@ -2005,7 +2005,9 @@ def convertir_todo(
     no tiene quedan vacíos. Una capa en otro CRS pasa al de la primera. Las
     tablas sin geometría de un .gpkg no se convierten.
 
-    `capa` limita a una; `crs` es el que el archivo no trae, como en `cargar`.
+    `capa` limita a una; `crs` es el que el archivo no trae, como en `cargar`. Con
+    varias capas se asigna solo a las que no traen el suyo, y falla si unas están en
+    grados y otras no: un solo `crs` no sirve para las dos.
 
     Una colección (`GeometryCollection`) se parte y cada pieza va a su tipo con
     los mismos atributos: puede salir más de una fila por entidad. Una entidad
@@ -2112,7 +2114,13 @@ def _leer_capas(
     elif ext == ".gpx":
         partes = {c: _sin_campos_vacios(_callado(cargar_gpx)(ruta, c)) for c in capas}
     else:
-        partes = {c: _leer(ruta, c, crs=crs) for c in capas}
+        sin_crs = _capas_sin_crs(ruta, capas) if crs is not None else []
+        # si todas traen el suyo, `crs` va a todas: `_leer` falla si no coincide
+        partes = {
+            c: _leer(ruta, c, crs=crs if c in sin_crs or not sin_crs else None)
+            for c in capas
+        }
+        _exigir_mismas_unidades(ruta, {c: partes[c] for c in sin_crs})
     partes = {c: g for c, g in partes.items() if len(g)}
     if not partes:
         return {}
@@ -2128,6 +2136,40 @@ def _leer_capas(
             g = g.rename(columns={k: formas.setdefault(str(k).upper(), k) for k in g})
         salida[c] = g if g.crs == primera.crs else g.to_crs(primera.crs)
     return salida
+
+
+def _capas_sin_crs(ruta: str | PathLike[str], capas: list[Any]) -> list[str]:
+    """Las que no traen CRS propio. Con una sola capa, ninguna: de eso se encarga `_leer`."""
+    import pyogrio
+
+    if len(capas) < 2:
+        return []
+    with _traducir_avisos(), _traducir_errores(ruta):
+        return [c for c in capas if not pyogrio.read_info(ruta, layer=c)["crs"]]
+
+
+def _exigir_mismas_unidades(
+    ruta: str | PathLike[str], partes: dict[str, gpd.GeoDataFrame]
+) -> None:
+    """Falla si unas capas sin CRS caben en grados y otras no: les tocaría el mismo `crs`.
+
+    ponytail: solo mira el rango, como `leer_cabecera`. No distingue dos zonas UTM, y
+    toma por grados una capa en metros locales junto al origen; para esa, `capa=`.
+    """
+    grados, metros = [], []
+    for c, g in partes.items():
+        x0, y0, x1, y1 = g.total_bounds
+        if not np.isfinite([x0, y0, x1, y1]).all():  # sin geometrías
+            continue
+        en_grados = max(abs(x0), abs(x1)) <= 180 and max(abs(y0), abs(y1)) <= 90
+        (grados if en_grados else metros).append(c)
+    if grados and metros:
+        raise ValueError(
+            f"'{ruta}' trae capas sin CRS en unidades distintas: {grados} parecen estar "
+            f"en grados y {metros} no. Un solo CRS no sirve para todas: convierte cada "
+            "capa por separado.\n"
+            f"   Haz: convertir_todo(entrada, salida, capa={grados[0]!r}, crs=4326)"
+        )
 
 
 def _sin_campos_vacios(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:

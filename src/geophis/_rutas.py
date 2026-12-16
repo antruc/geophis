@@ -228,13 +228,50 @@ _JUEGO = {
 _MULTICAPA = {".gpkg", ".kml"}
 
 
+def _gemelos(carpeta: str, base: str, ext: str) -> list[str]:
+    """Otros archivos que solo difieren de `base` + `ext` en las mayúsculas de la extensión.
+
+    En Linux `predio.KML` y `predio.kml` son dos archivos. Se le pregunta al disco
+    y no al sistema: una USB en Linux y casi todo macOS no los distinguen.
+    """
+    nombres = os.listdir(carpeta)
+    pedido = base + ext
+    if pedido not in nombres and os.path.exists(os.path.join(carpeta, pedido)):
+        return []  # existe con otras mayúsculas: este disco no distingue
+    # GDAL escribe `.shp` aunque se pida `.SHP`: también es el archivo pedido
+    propios = {pedido, base + ".shp"}
+    return [
+        n
+        for n in nombres
+        if n not in propios
+        and n.startswith(base)
+        and n[len(base) :].lower() == ext.lower()
+    ]
+
+
+def _exigir_sin_gemelos(carpeta: str, base: str, ext: str) -> None:
+    """Falla si `CAPA.SHP` está junto a la `CAPA.shp` que se va a escribir.
+
+    Compartirían .dbf y .prj: reemplazarlos dañaría la otra capa. Un formato de un
+    solo archivo no comparte nada y los dos caben en la carpeta.
+    """
+    if ext.lower() in _JUEGO and (otros := _gemelos(carpeta, base, ext)):
+        raise FileExistsError(
+            f"ya existe '{otros[0]}' en '{carpeta}' y '{base}{ext}' usaría sus mismos "
+            "archivos auxiliares: guarda con otro nombre o en otra carpeta"
+        )
+
+
 def _juego(carpeta: str, base: str, ext: str) -> list[str]:
     """Nombres en `carpeta` que forman el dato `base` + `ext`.
 
     El nombre se compara como lo hace el sistema (`normcase`): en Linux
-    `RIOS.tif` es otro archivo que `rios.tif` y no se toca. La extensión sin
-    mayúsculas: GDAL toma `CAPA.SHX` como compañero de `CAPA.shp` en todos.
+    `RIOS.tif` es otro archivo que `rios.tif` y no se toca. La extensión de los
+    compañeros, sin mayúsculas: GDAL toma `CAPA.SHX` como el de `CAPA.shp` en
+    todos. La principal sí las distingue si el disco lo hace (`_gemelos`).
     """
+    ajenos = _gemelos(carpeta, base, ext)
+    ext = ext.lower()
     sufijos = _JUEGO.get(ext, {ext})
     nombres = []
     for nombre in os.listdir(carpeta):
@@ -245,7 +282,7 @@ def _juego(carpeta: str, base: str, ext: str) -> list[str]:
             continue
         # .atx de ArcGIS va por campo: capa.CAMPO.atx
         atx = ext == ".shp" and resto.endswith(".atx") and resto.count(".") == 2
-        if resto in sufijos or atx:
+        if (resto in sufijos or atx) and nombre not in ajenos:
             nombres.append(nombre)
     return nombres
 
@@ -337,15 +374,15 @@ def _escribir_aparte(ruta: Any) -> Iterator[str]:
         return
     carpeta, nombre = os.path.split(os.path.abspath(str(ruta)))
     base, ext = os.path.splitext(nombre)
-    ext = ext.lower()
     with _traducir_errores(ruta, aparte=True):
         temporal = tempfile.TemporaryDirectory(
             prefix="~", dir=carpeta, ignore_cleanup_errors=True
         )
         try:
             with temporal as tmp:
+                _exigir_sin_gemelos(carpeta, base, ext)
                 destino = os.path.join(tmp, nombre)
-                if ext in _MULTICAPA and os.path.exists(ruta):
+                if ext.lower() in _MULTICAPA and os.path.exists(ruta):
                     _exigir_cerrado(ruta)
                     shutil.copy2(ruta, destino)
                 yield destino

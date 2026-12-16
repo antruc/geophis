@@ -349,6 +349,48 @@ def test_convertir_todo_capas_en_otro_crs(tmp_path, gdf):
     assert r.geometry.iloc[1].distance(_PUNTO_UTM) < 0.01
 
 
+def _capas_gpkg(ruta, **capas):
+    """Un .gpkg con una capa de un punto por cada `nombre=(x, y, crs)`."""
+    for nombre, (x, y, crs) in capas.items():
+        g = gpd.GeoDataFrame({"a": [1]}, geometry=[Point(x, y)], crs=crs)
+        g.to_file(ruta, layer=nombre)
+    return ruta
+
+
+@pytest.mark.filterwarnings("ignore:'crs' was not provided")
+@pytest.mark.parametrize("orden", [1, -1])
+@pytest.mark.parametrize("ext", ["geojson", "gpkg", "shp"])
+def test_convertir_todo_grados_y_metros_sin_crs_falla(tmp_path, orden, ext):
+    capas = {"metros": (600000, 2200000, None), "grados": (-104, 20, None)}
+    gpkg = _capas_gpkg(tmp_path / "v.gpkg", **dict(list(capas.items())[::orden]))
+    salida = tmp_path / f"s.{ext}"
+    for crs in (32613, 4326):
+        with pytest.raises(ValueError, match=r"\['grados'\].* \['metros'\] no"):
+            geo.convertir_todo(gpkg, salida, crs=crs)
+    assert not salida.exists()
+    geo.convertir_todo(gpkg, salida, capa="grados", crs=4326)  # la salida que propone
+    assert geo.cargar(salida).geometry.iloc[0].distance(Point(-104, 20)) < 1e-6
+
+
+@pytest.mark.filterwarnings("ignore:'crs' was not provided")
+def test_convertir_todo_asigna_crs_solo_a_la_capa_que_no_lo_trae(tmp_path):
+    gpkg = _capas_gpkg(
+        tmp_path / "v.gpkg", con=(600000, 2200000, 32613), sin=(400000, 2200000, None)
+    )
+    (ruta,) = geo.convertir_todo(gpkg, tmp_path / "v.shp", crs=32614)
+    r = geo.cargar(ruta)
+    esperado = gpd.GeoSeries([Point(400000, 2200000)], crs=32614).to_crs(32613).iloc[0]
+    assert r.crs.to_epsg() == 32613 and r.geometry.iloc[0] == Point(600000, 2200000)
+    assert r.geometry.iloc[1].distance(esperado) < 0.01
+
+
+def test_convertir_todo_crs_distinto_falla_si_todas_lo_traen(tmp_path):
+    punto = (600000, 2200000, 32613)
+    gpkg = _capas_gpkg(tmp_path / "v.gpkg", uno=punto, dos=punto)
+    with pytest.raises(ValueError, match="ya trae CRS EPSG:32613"):
+        geo.convertir_todo(gpkg, tmp_path / "v.shp", crs=32614)
+
+
 def test_shp_no_convierte_poligonos_en_lineas(tmp_path, gdf, cuadrado):
     # con la línea primero, GDAL escribía el polígono como su contorno, sin error
     with pytest.raises(ValueError, match="mezcla.*LineString.*Polygon"):
